@@ -26,7 +26,7 @@ gcc -O2 -static -o ffprobe tools/linux-tests/ffprobe.c -lpthread
 
 Put it in the initrd as `/programs/ffprobe` and run it in a Terminal. It ends with `RESULT: N passed, M failed`. tOS passes 84 of 92; the rest are `signalfd` and files that come with packages.
 
-`tools/linux-tests/xrt.c` times a round trip to the X server (about 1 ms), `xtree.c` lists the X server's windows, and `gtkdemo.c` is a GTK 3 program with menus, a combo box, a tooltip and a file chooser.
+`tools/linux-tests/xrt.c` times a round trip to the X server (about 1 ms), `xtree.c` lists the X server's windows, and `gtkdemo.c` is a GTK 3 program with menus, a combo box, a tooltip and a file chooser, and `cairox.c` and `pixtest.c` check Cairo and pixman. GTK 3 draws its windows on tOS (build it with `tools/gtk-build.sh`); pop-up menus and MIT-SHM do not work yet, so start the X server with `-extension MIT-SHM`.
 
 ## Next
 

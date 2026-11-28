@@ -1,12 +1,8 @@
-# Faster programs that wait, and System V shared memory
+# Colours in X programs, and GTK 3 comes to life
 
-## terminal | New
-- System V shared memory: `shmget`, `shmat`, `shmdt` and `shmctl`. Programs can now share a block of memory by number (the way the X server and its clients share pictures with MIT-SHM).
-
-## terminal | Changed
-- A program that waits for another (an X client for its X server, a build tool for its helper) is no longer held up for 10 ms each time: the idle task only runs when nothing else can. A round trip to the X server went from 25 ms to about 1 ms.
-- Waiting programs read the network card at most once a millisecond (they did it thousands of times a second, which a virtual machine pays for dearly).
-- The desktop leaves room for the programs in its windows: a frame that takes long is followed by a longer pause.
+## terminal | Fixed
+- Windowed Linux programs (`tos-x`): the X server took the screen for a black and white one, because `/dev/fb0` told it the wrong visual type. Everything that draws through X's RENDER extension (Cairo, GTK, Qt's Cairo-like parts) came out black. Now the screen is a 24-bit colour one and RENDER draws in colour.
 
 ## terminal | Developers
-- `tools/gtk-build.sh`, `tools/gtk-pack.py` and `tools/gtk-checklibs.py` build GTK 3 (with GLib, Cairo, Pango, HarfBuzz and the X11 libraries under it) for tOS; `tools/linux-tests/gtkdemo.c`, `xrt.c` and `xtree.c` try it. GTK itself does not draw its window yet, so the packages are not published.
+- GTK 3 (with GLib, Cairo, Pango and the X11 libraries under it) now runs on tOS: a window with a menu bar, a text entry, a combo box, a check button, a button, a text view with Turkish letters and a timer is drawn and keeps running. Still open: pop-up menus do not show, and MIT-SHM must be switched off (`Xfbdev -extension MIT-SHM`), because pictures sent through shared memory arrive blank. The GTK packages are not published yet.
+- New tests in `tools/linux-tests`: `cairox.c` (Xlib and Cairo, RENDER fills, a 32-bit window), `pixtest.c` (pixman alone), `xtree.c` lists X's windows and extensions, `xrt.c` times a round trip to the X server.

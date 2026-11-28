@@ -274,7 +274,7 @@ int fbwin_ioctl_fb(uint32_t req, uint64_t arg, int (*wr_ok)(uint64_t, uint64_t))
         uint32_t smem_len = TFBW_STRIDE * TFBW_H;
         memcpy(b + 24, &smem_len, 4);                 /* smem_len (smem_start at 16 is 0: it is not a physical range) */
         uint32_t visual = 2;                          /* TRUECOLOR */
-        memcpy(b + 32, &visual, 4);
+        memcpy(b + 36, &visual, 4);                   /* (id[16], smem_start 8, smem_len 4, type 4, type_aux 4, then visual: byte 36. An X server that reads 0 here takes the screen for black and white) */
         uint32_t ll = TFBW_STRIDE;
         memcpy(b + 48, &ll, 4);                       /* line_length */
         memcpy((void *)(uintptr_t)arg, b, 80);
