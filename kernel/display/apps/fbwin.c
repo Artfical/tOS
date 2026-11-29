@@ -26,7 +26,8 @@ typedef struct {
     uiapp_t *app;
     int closed;
     uint32_t last_ms;
-    int mx, my;
+    int mx, my;                    /* where the X server's pointer is (as far as it has been told) */
+    int tx, ty;                    /* where the desktop's pointer is: what the X server is to be told */
     /* /dev/dri/card0: dumb buffers (a page per row, like the window's own), what is shown, and flip-complete events */
     struct { int used; uint32_t w, h, npg; uint32_t pg[DRM_MAXROWS]; } gem[DRM_NGEM];
     struct { int used; uint32_t id, handle, w, h; } fbs[DRM_NFB];
@@ -56,7 +57,19 @@ static void push(fbw_t *f, int type, int code, int value)
     f->q[d][f->head[d]].type = (uint16_t)type; f->q[d][f->head[d]].code = (uint16_t)code; f->q[d][f->head[d]].value = value;
     f->head[d] = next;
 }
-static void sync(fbw_t *f) { push(f, EV_SYN, 0, 0); }
+static int room(fbw_t *f, int d) { return (f->tail[d] - f->head[d] - 1 + EVQ) % EVQ; }
+
+/* The pointer: reported as where it is (EV_ABS), with each SYN, if it moved. Xfbdev's own evdev driver (kdrive) only takes relative motion; the
+ * xorg package's Xfbdev has a small patch that takes the absolute axes too (tOS's tools/xorg-evdev-abs.patch). */
+static void flush_pointer(fbw_t *f)
+{
+    if (f->tx < 0 || f->ty < 0) return;
+    if (room(f, 0) < 8) return;
+    if (f->tx != f->mx) { push(f, EV_ABS, 0, f->tx); f->mx = f->tx; }
+    if (f->ty != f->my) { push(f, EV_ABS, 1, f->ty); f->my = f->ty; }
+}
+
+static void sync(fbw_t *f) { if (cur_dev == 0) flush_pointer(f); push(f, EV_SYN, 0, 0); }
 
 static void pointer(fbw_t *f, int x, int y)
 {
@@ -64,8 +77,7 @@ static void pointer(fbw_t *f, int x, int y)
     if (y < 0) y = 0;
     if (x >= TFBW_W) x = TFBW_W - 1;
     if (y >= TFBW_H) y = TFBW_H - 1;
-    if (x != f->mx) { push(f, EV_ABS, 0, x); f->mx = x; }
-    if (y != f->my) { push(f, EV_ABS, 1, y); f->my = y; }
+    f->tx = x; f->ty = y;
 }
 
 static void fb_press(uiapp_t *a, int x, int y, int button)
@@ -166,6 +178,7 @@ static void fb_init(uiapp_t *a, const char *arg)
     }
     strncpy(a->title, "Linux program", sizeof(a->title) - 1);
     f->mx = f->my = -1;
+    f->tx = f->ty = -1;
     f->next_fb = 100;                                 /* DRM framebuffer ids (0 is no framebuffer) */
     cur = f;
 }
@@ -327,7 +340,7 @@ int fbwin_ioctl_ev(int dev, uint32_t req, uint64_t arg, int (*wr_ok)(uint64_t, u
         #define SETBIT(b) do { if ((uint32_t)(b) / 8 < size) o[(b) / 8] |= (uint8_t)(1u << ((b) % 8)); } while (0)
         if (t == 0) { SETBIT(EV_SYN); SETBIT(EV_KEY); if (!dev) { SETBIT(EV_REL); SETBIT(EV_ABS); } }
         else if (t == EV_KEY) { if (dev) { for (int k = 1; k < 120; k++) SETBIT(k); } else { SETBIT(BTN_LEFT); SETBIT(BTN_RIGHT); SETBIT(BTN_MIDDLE); } }
-        else if (t == EV_REL && !dev) { SETBIT(8); }
+        else if (t == EV_REL && !dev) { SETBIT(8); }                           /* REL_WHEEL */
         else if (t == EV_ABS && !dev) { SETBIT(0); SETBIT(1); }
         return (int)size;
     }

@@ -1,8 +1,9 @@
-# Colours in X programs, and GTK 3 comes to life
+# Pointer for windowed Linux programs, and GTK 3 progress
 
 ## terminal | Fixed
-- Windowed Linux programs (`tos-x`): the X server took the screen for a black and white one, because `/dev/fb0` told it the wrong visual type. Everything that draws through X's RENDER extension (Cairo, GTK, Qt's Cairo-like parts) came out black. Now the screen is a 24-bit colour one and RENDER draws in colour.
+- Windowed Linux programs (`tos-x`): the pointer position now reaches the X server (it only took relative motion before and ignored where the pointer was); the window reports the position and a small patch to the X server's evdev driver (`tools/xorg-evdev-abs.patch`) takes it. Clicks land where the pointer is.
+- The screen of the X server is a 24-bit colour one (the visual type was reported wrongly), so drawing through RENDER (Cairo, GTK) shows colour instead of black.
 
 ## terminal | Developers
-- GTK 3 (with GLib, Cairo, Pango and the X11 libraries under it) now runs on tOS: a window with a menu bar, a text entry, a combo box, a check button, a button, a text view with Turkish letters and a timer is drawn and keeps running. Still open: pop-up menus do not show, and MIT-SHM must be switched off (`Xfbdev -extension MIT-SHM`), because pictures sent through shared memory arrive blank. The GTK packages are not published yet.
-- New tests in `tools/linux-tests`: `cairox.c` (Xlib and Cairo, RENDER fills, a 32-bit window), `pixtest.c` (pixman alone), `xtree.c` lists X's windows and extensions, `xrt.c` times a round trip to the X server.
+- GTK 3 draws its window on tOS (menu bar, entry, combo box, check button, text view, timer). Open: pointer clicks do not reach GTK yet (menus and pop-ups do not open), and MIT-SHM has to be off (`tools/tos-x-noshm.sh`). The GTK packages and the patched X server are not published yet.
+- New tests: `xev.c` logs the pointer and key events a window gets, `xnoaccel.c` switches the pointer's acceleration off.

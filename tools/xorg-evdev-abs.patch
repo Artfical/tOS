@@ -1,0 +1,32 @@
+--- a/hw/kdrive/linux/evdev.c	2019-02-02 09:35:15.000000000 +0000
++++ b/hw/kdrive/linux/evdev.c	2026-11-29 08:57:08.194907505 +0000
+@@ -45,6 +45,7 @@
+     /* current device state */
+     int rel[REL_MAX + 1];
+     int abs[ABS_MAX + 1];
++    int abs_dirty;                      /* tOS: an absolute position came and is not yet reported */
+     int prevabs[ABS_MAX + 1];
+     long key[NBITS(KEY_MAX + 1)];
+ 
+@@ -169,6 +170,11 @@
+     for (i = 0; i < n; i++) {
+         switch (events[i].type) {
+         case EV_SYN:
++            /* tOS: a pointer that reports where it is (the window of a Linux program on the tOS desktop): the position goes to the X server as it is */
++            if (ke->abs_dirty) {
++                ke->abs_dirty = 0;
++                KdEnqueuePointerEvent(pi, pi->buttonState, ke->abs[ABS_X], ke->abs[ABS_Y], 0);
++            }
+             break;
+         case EV_KEY:
+             EvdevPtrBtn(pi, &events[i]);
+@@ -179,7 +185,8 @@
+             break;
+         case EV_ABS:
+             ke->abs[events[i].code] = events[i].value;
+-            EvdevPtrMotion(pi, &events[i]);
++            if (events[i].code == ABS_X || events[i].code == ABS_Y)
++                ke->abs_dirty = 1;
+             break;
+         }
+     }
