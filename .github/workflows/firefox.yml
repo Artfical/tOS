@@ -1,0 +1,95 @@
+# Firefox for tOS, built on GitHub's machines (a build takes hours and tens of gigabytes: more than the update server has).
+# ubuntu-22.04 on purpose: its glibc (2.35) is the one tOS runs programs with.
+# stage "configure" stops after ./mach configure (a quick way to find what is missing); "build" goes on to compile and package.
+
+name: firefox
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Firefox ESR version
+        default: '153.8.0esr'
+      stage:
+        description: configure or build
+        default: 'configure'
+
+permissions:
+  contents: write
+
+jobs:
+  firefox:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/lib/jvm
+          df -h / /mnt | cat
+
+      - name: Tools
+        timeout-minutes: 30
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q build-essential python3 python3-pip nasm yasm unzip zip pkg-config nodejs npm xz-utils curl wget lsb-release software-properties-common gnupg
+          wget -q https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 19
+          sudo apt-get install -y -q clang-19 libclang-19-dev lld-19 llvm-19-dev
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-19 100
+          sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-19 100
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          . "$HOME/.cargo/env"
+          cargo install cbindgen --locked
+          rustc --version; cbindgen --version; clang --version | head -1; node --version
+
+      - name: tOS's libraries (GTK 3 and what is under it)
+        run: |
+          sudo mkdir -p /system/pkg && sudo chown "$USER" /system/pkg
+          curl -s "https://update.artfical.com/pkg/api/list?build=900" > list.txt
+          for p in gtk3 xlibs libpng xorg fontconfig expat pcre2 libffi zlib xkbcommon xcb-util xcb-libs openssl fonts-dejavu; do
+            line=$(grep "^$p|" list.txt | head -1)
+            file=$(echo "$line" | cut -d'|' -f7)
+            [ -n "$file" ] || { echo "no $p in the list"; exit 1; }
+            mkdir -p /system/pkg/$p
+            curl -sSf "https://update.artfical.com$file" | tar xz -C /system/pkg/$p
+            echo "installed $p"
+          done
+          du -sh /system/pkg | cat
+
+      - name: Firefox source
+        run: |
+          V='${{ inputs.version }}'
+          curl -sSf -O "https://archive.mozilla.org/pub/firefox/releases/$V/source/firefox-$V.source.tar.xz"
+          tar xJf "firefox-$V.source.tar.xz"
+          mv firefox-* ff-src 2>/dev/null || true
+          ls ff-src | head -5; df -h / | tail -1
+
+      - name: Configure
+        run: |
+          . "$HOME/.cargo/env"
+          cp tools/firefox/mozconfig ff-src/mozconfig
+          cd ff-src
+          export PKG_CONFIG_PATH=$(ls -d /system/pkg/*/lib/pkgconfig /system/pkg/*/share/pkgconfig 2>/dev/null | tr '\n' ':')
+          export MOZBUILD_STATE_PATH=$HOME/.mozbuild
+          ./mach configure 2>&1 | tail -80
+
+      - name: Build
+        if: inputs.stage == 'build'
+        run: |
+          . "$HOME/.cargo/env"
+          cd ff-src
+          export PKG_CONFIG_PATH=$(ls -d /system/pkg/*/lib/pkgconfig /system/pkg/*/share/pkgconfig 2>/dev/null | tr '\n' ':')
+          export MOZBUILD_STATE_PATH=$HOME/.mozbuild
+          ./mach build 2>&1 | tail -400
+          ./mach package
+          ls -la obj-tos/dist/*.tar* | cat
+
+      - name: Publish what was built
+        if: inputs.stage == 'build'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f=$(ls ff-src/obj-tos/dist/firefox-*.tar.* | head -1)
+          gh release view firefox-build >/dev/null 2>&1 || gh release create firefox-build --prerelease --title "Firefox build" --notes "Firefox for tOS, built by .github/workflows/firefox.yml."
+          gh release upload firefox-build "$f" --clobber

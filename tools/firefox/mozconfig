@@ -1,0 +1,32 @@
+# Firefox for tOS: GTK 3 on the X server (tos-x), one build of the browser, no sandbox, no helpers that tOS has not got.
+ac_add_options --enable-application=browser
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-tos
+ac_add_options --disable-bootstrap
+ac_add_options --enable-release
+ac_add_options --disable-debug
+ac_add_options --disable-debug-symbols
+ac_add_options --disable-lto
+ac_add_options --disable-tests
+ac_add_options --disable-crashreporter
+ac_add_options --disable-updater
+ac_add_options --disable-default-browser-agent
+ac_add_options --disable-jemalloc
+ac_add_options --disable-sandbox
+ac_add_options --disable-webrtc
+ac_add_options --disable-necko-wifi
+ac_add_options --disable-pulseaudio
+ac_add_options --disable-alsa
+ac_add_options --disable-dbus
+ac_add_options --disable-gpsd
+ac_add_options --without-wasm-sandboxed-libraries
+ac_add_options --enable-default-toolkit=cairo-gtk3
+ac_add_options --with-branding=browser/branding/unofficial
+ac_add_options --with-clang-path=/usr/bin/clang
+ac_add_options --with-libclang-path=/usr/lib/llvm-19/lib
+ac_add_options --with-nasm=/usr/bin/nasm
+ac_add_options --with-system-nspr=no
+mk_add_options MOZ_MAKE_FLAGS="-j4"
+# the libraries are in tOS's package folders, which the program finds again at run time
+RP=""
+for d in gtk3 xlibs libpng xorg fontconfig expat pcre2 libffi zlib xkbcommon xcb-util xcb-libs; do RP="$RP -Wl,-rpath,/system/pkg/$d/lib"; done
+export LDFLAGS="$RP -L/system/pkg/gtk3/lib -L/system/pkg/xlibs/lib -L/system/pkg/xorg/lib -L/system/pkg/libpng/lib -L/system/pkg/fontconfig/lib -L/system/pkg/expat/lib -L/system/pkg/pcre2/lib -L/system/pkg/libffi/lib -L/system/pkg/xkbcommon/lib -L/system/pkg/xcb-libs/lib -L/system/pkg/xcb-util/lib"
