@@ -61,8 +61,8 @@ jobs:
         run: |
           V='${{ inputs.version }}'
           curl -sSf -O "https://archive.mozilla.org/pub/firefox/releases/$V/source/firefox-$V.source.tar.xz"
-          tar xJf "firefox-$V.source.tar.xz"
-          mv firefox-* ff-src 2>/dev/null || true
+          mkdir ff-src && tar xJf "firefox-$V.source.tar.xz" -C ff-src --strip-components=1
+          rm -f "firefox-$V.source.tar.xz"
           ls ff-src | head -5; df -h / | tail -1
 
       - name: Configure
