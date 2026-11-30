@@ -15,7 +15,7 @@ inst() { # dir-with-meta
 }
 for p in gdb strace busybox openssl ca-certificates xorg xcb-libs fontconfig expat pcre2 libffi zlib xkbcommon xcb-util fonts-dejavu; do inst $S/$p; done
 for p in libpng xlibs gtk3; do inst $B/$p; done
-cp /tmp/opencode/gtkdemo /tmp/opencode/xrt /tmp/opencode/xtree /tmp/opencode/cairox /tmp/opencode/pixtest /tmp/opencode/tosx-noshm $w/programs/
+cp /tmp/opencode/gtkdemo /tmp/opencode/xrt /tmp/opencode/xtree /tmp/opencode/cairox /tmp/opencode/pixtest /tmp/opencode/tosx-noshm /tmp/opencode/xev /tmp/opencode/xnoaccel /tmp/opencode/xi2 $w/programs/
 cp $R/initrd.tar $out
 tar --append --format=ustar -f $out -C $w programs
 tar --append --format=ustar -f $out -C $w/sys system

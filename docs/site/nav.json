@@ -108,6 +108,10 @@
           "label": "Developing on tOS"
         },
         {
+          "slug": "dev-gtk",
+          "label": "GTK 3 programs"
+        },
+        {
           "slug": "dev-linux",
           "label": "Linux programs: what tOS provides"
         },

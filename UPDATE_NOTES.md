@@ -1,9 +1,13 @@
-# Pointer for windowed Linux programs, and GTK 3 progress
+# GTK 3 on tOS
+
+## terminal | New
+- GTK 3 runs: `sudo tpkg install gtk3` (with GLib, Cairo, Pango, HarfBuzz and the X11 libraries), then `tos-x ./program`. Menus and their pop-ups, combo boxes, buttons, check boxes, text entries and text views work; the pointer and the keyboard reach the program.
+- New packages: gtk3 3.24.43, xlibs (Xfixes, Xi, Xrandr, Xcursor, Xinerama, Xdamage, Xcomposite, Xtst) and libpng 1.6.44.
 
 ## terminal | Fixed
-- Windowed Linux programs (`tos-x`): the pointer position now reaches the X server (it only took relative motion before and ignored where the pointer was); the window reports the position and a small patch to the X server's evdev driver (`tools/xorg-evdev-abs.patch`) takes it. Clicks land where the pointer is.
-- The screen of the X server is a 24-bit colour one (the visual type was reported wrongly), so drawing through RENDER (Cairo, GTK) shows colour instead of black.
+- X programs (`tos-x`) see where the pointer is: the X server only took relative motion and ignored the absolute position the window reports, so clicks landed in the middle of the screen. The xorg package (1.19.7-2) has a small patch to the server's evdev driver for it.
+- `tos-x` starts the server with MIT-SHM off (pictures sent through shared memory arrived blank) and waits until the server is up.
+- Drawing through RENDER (Cairo, GTK) shows colour (build 657 fixed the screen's visual type).
 
 ## terminal | Developers
-- GTK 3 draws its window on tOS (menu bar, entry, combo box, check button, text view, timer). Open: pointer clicks do not reach GTK yet (menus and pop-ups do not open), and MIT-SHM has to be off (`tools/tos-x-noshm.sh`). The GTK packages and the patched X server are not published yet.
-- New tests: `xev.c` logs the pointer and key events a window gets, `xnoaccel.c` switches the pointer's acceleration off.
+- Documentation: GTK 3 programs, and the list of Linux features. Tests in `tools/linux-tests`: `gtkdemo.c`, `cairox.c`, `xev.c`, `xi2.c`, `pixtest.c`, `xtree.c`, `xrt.c`; `tools/gtk-build.sh` builds the GTK stack.
