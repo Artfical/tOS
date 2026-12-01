@@ -67,6 +67,7 @@ jobs:
 
       - name: Configure
         run: |
+          set -o pipefail
           . "$HOME/.cargo/env"
           cp tools/firefox/mozconfig ff-src/mozconfig
           cd ff-src
@@ -77,6 +78,7 @@ jobs:
       - name: Build
         if: inputs.stage == 'build'
         run: |
+          set -o pipefail
           . "$HOME/.cargo/env"
           cd ff-src
           export PKG_CONFIG_PATH=$(ls -d /system/pkg/*/lib/pkgconfig /system/pkg/*/share/pkgconfig 2>/dev/null | tr '\n' ':')
