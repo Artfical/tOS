@@ -23,7 +23,6 @@ ac_add_options --with-branding=browser/branding/unofficial
 ac_add_options --with-clang-path=/usr/bin/clang
 ac_add_options --with-libclang-path=/usr/lib/llvm-19/lib
 ac_add_options --with-nasm=/usr/bin/nasm
-ac_add_options --with-system-nspr=no
 mk_add_options MOZ_MAKE_FLAGS="-j4"
 # the libraries are in tOS's package folders, which the program finds again at run time
 RP=""
