@@ -20,9 +20,10 @@ ac_add_options --disable-gpsd
 ac_add_options --without-wasm-sandboxed-libraries
 ac_add_options --enable-default-toolkit=cairo-gtk3
 ac_add_options --with-branding=browser/branding/unofficial
-ac_add_options --with-clang-path=/usr/bin/clang
+export CC=/usr/bin/clang-19
+export CXX=/usr/bin/clang++-19
+ac_add_options --with-clang-path=/usr/bin/clang-19
 ac_add_options --with-libclang-path=/usr/lib/llvm-19/lib
-ac_add_options --with-nasm=/usr/bin/nasm
 mk_add_options MOZ_MAKE_FLAGS="-j4"
 # the libraries are in tOS's package folders, which the program finds again at run time
 RP=""
