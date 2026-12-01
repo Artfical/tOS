@@ -76,7 +76,7 @@ jobs:
           # an option this Firefox does not know is dropped from the mozconfig (and reported), any other error stops the job
           for i in $(seq 1 25); do
             if out=$(./mach configure 2>&1); then echo "$out" | tail -60; break; fi
-            opt=$(echo "$out" | grep -oP 'Unknown option: \K\S+' | head -1)
+            opt=$(echo "$out" | grep -oP 'Unknown option: \K\S+' | head -1 || true)
             if [ -z "$opt" ]; then echo "$out" | tail -80; exit 1; fi
             echo "::warning::dropping $opt (unknown to this Firefox)"
             sed -i "\|$opt|d" mozconfig
