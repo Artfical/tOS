@@ -1076,8 +1076,8 @@ static uint64_t sys_msg(int send, int fd, uint64_t msg, uint32_t flags, register
             memcpy(&clen, c + off, 8); memcpy(&level, c + off + 8, 4); memcpy(&type, c + off + 12, 4);
             if (clen < 16 || off + clen > controllen) break;
             if (level == 1 && type == 1) {
-                int fds[8], n = (int)((clen - 16) / 4);
-                if (n > 8) n = 8;
+                int fds[64], n = (int)((clen - 16) / 4);
+                if (n > 64) n = 64;
                 memcpy(fds, c + off + 16, (size_t)n * 4);
                 int rc = scm_send_fds(fd, fds, n);
                 if (rc < 0) return (uint64_t)(int64_t)rc;
@@ -1096,10 +1096,10 @@ static uint64_t sys_msg(int send, int fd, uint64_t msg, uint32_t flags, register
         if (n < v[2 * i + 1]) break;
     }
     if (!send) {
-        int got = 0, fds[8];
+        int got = 0, fds[64];
         if (control && controllen >= 20 && lx_user_range_ok(control, controllen)) {
             int maxfds = (int)((controllen - 16) / 4);
-            if (maxfds > 8) maxfds = 8;
+            if (maxfds > 64) maxfds = 64;
             got = scm_recv_fds(fd, fds, maxfds);
             if (got > 0) {
                 uint8_t *c = (uint8_t *)(uintptr_t)control;
@@ -1455,6 +1455,26 @@ int linux64_fault_signal(registers_t *r, int vector, uint64_t cr2, uint64_t err)
     default: return 0;
     }
     uint64_t handler = p->sig_handler[sig];
+    {                                                           /* the first few faults go to the serial log: where, and at what address */
+        static int logged;
+        if (logged < 24) {
+            logged++;
+            char l[160] = "linux64 fault: sig=", h[20];
+            uint64_t v[5] = { (uint64_t)sig, r->rip, addr, handler, r->rsp };
+            static const char *const n[5] = { "", " rip=", " addr=", " handler=", " rsp=" };
+            for (int k = 0; k < 5; k++) {
+                if (k) strcat(l, n[k]);
+                for (int i = 0; i < 16; i++) h[i] = "0123456789abcdef"[(v[k] >> (60 - 4 * i)) & 15];
+                h[16] = 0; strcat(l, h);
+            }
+            strcat(l, "\n"); serial_write(l);
+            if (logged == 1) {                                  /* once: the regions, to turn the addresses into offsets in the libraries */
+                static char mb[24576];
+                int mn = lx_maps_text(p, mb, (int)sizeof(mb) - 1);
+                mb[mn] = 0; serial_write(mb);
+            }
+        }
+    }
     if (handler <= 1 || (t->sig_blocked & SIGBIT(sig))) return 0;        /* as Linux: no handler, or blocked: the default (it ends) */
     uint64_t base = r->rsp;
     if ((p->sig_flags[sig] & SA_ONSTACK) && t->alt_size && !(t->alt_flags & 2u) &&
@@ -1702,6 +1722,30 @@ void linux64_syscall(registers_t *r)
         case 80:  ret = call32(12, a, 0, 0, 0, 0, 0, r); break;                /* chdir */
         case 81:  ret = (uint64_t)(int64_t)lx_fchdir((int)a); break;           /* fchdir */
         case 162: ret = 0; break;                                              /* sync */
+        case 307: {                                                            /* sendmmsg(fd, msgvec, vlen, flags): one sendmsg each */
+            uint32_t n = 0;
+            if (!lx_user_wr_ok(b, 64ull * (uint32_t)c)) { ret = (uint64_t)-EFAULT; break; }
+            for (; n < (uint32_t)c; n++) {
+                uint64_t one = sys_msg(1, (int)a, b + 64ull * n, (uint32_t)d, r);
+                if ((int64_t)one < 0) { if (!n) ret = one; break; }
+                *(uint32_t *)(uintptr_t)(b + 64ull * n + 56) = (uint32_t)one;
+            }
+            if (n) ret = n;
+            break;
+        }
+        case 299: {                                                            /* recvmmsg(fd, msgvec, vlen, flags, timeout): the first message as asked, the others only if already there */
+            uint32_t n = 0;
+            if (!lx_user_wr_ok(b, 64ull * (uint32_t)c)) { ret = (uint64_t)-EFAULT; break; }
+            for (; n < (uint32_t)c; n++) {
+                uint64_t one = sys_msg(0, (int)a, b + 64ull * n, (uint32_t)d | (n ? 0x40u : 0u), r);
+                if ((int64_t)one < 0) { if (!n) ret = one; break; }
+                *(uint32_t *)(uintptr_t)(b + 64ull * n + 56) = (uint32_t)one;
+            }
+            if (n) ret = n;
+            break;
+        }
+        case 187: ret = 0; break;                                              /* readahead: a hint only */
+        case 40:  ret = (uint64_t)-EINVAL; break;                              /* sendfile: callers fall back to read and write on EINVAL */
         case 285: {                                                            /* fallocate(fd, mode, offset, len): mode 0 and KEEP_SIZE */
             linux_stat64_t fs_;
             if ((b & ~1ull) != 0) { ret = (uint64_t)-95; break; }
@@ -1820,6 +1864,9 @@ void linux64_syscall(registers_t *r)
         case 125: ret = (uint64_t)-EINVAL; break;                              /* capget */
         case 131: ret = sys_sigaltstack(a, b, r); break;                       /* sigaltstack */
         case 137: case 138: ret = (uint64_t)-ENOSYS; break;                    /* statfs, fstatfs */
+        case 140: ret = 20; break;                                             /* getpriority: nice 0 is 20 here, as the kernel reports it */
+        case 141: ret = 0; break;                                              /* setpriority */
+        case 251: case 252: ret = 0; break;                                    /* ioprio_set, ioprio_get */
         case 143: case 145: ret = 0; break;                                    /* sched_getparam, sched_getscheduler */
         case 157: ret = call32(172, a, b, c, d, e, 0, r); break;               /* prctl */
         case 158: ret = sys_arch_prctl((uint32_t)a, b); break;

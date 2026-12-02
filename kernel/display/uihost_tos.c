@@ -557,3 +557,14 @@ void uihost_update_download(void) { if (wm_gfx_session() == 0) update_download_a
 void uihost_update_restart(void) { if (update_ready()) uihost_restart(); }
 unsigned uihost_build(void) { return tos_build; }
 const char *uihost_version(void) { return TOS_VERSION; }
+
+/* ---- App Store ---- */
+#include "tpkg_gui.h"
+
+int uihost_store_start(int op, const char *name)
+{
+    if (op != TPKG_OP_REFRESH && !wm_gfx_take_authorization()) return -1;
+    return tpkg_gui_start(op, name);
+}
+
+void uihost_store_launch(const char *command) { wm_open_terminal(command); }

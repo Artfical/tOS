@@ -50,7 +50,7 @@ def click(x, y):
     time.sleep(1.5)
 
 
-DOCK = {'files': 343, 'terminal': 401, 'notepad': 517, 'calc': 575, 'settings': 865}
+DOCK = {'files': 314, 'terminal': 372, 'notepad': 546, 'calc': 604, 'settings': 894}   # (the App Store icon moved them)
 
 if not d.login(ser):
     print('login failed', flush=True)
@@ -65,7 +65,7 @@ time.sleep(2)
 shot('settings_appearance')
 
 # a few windows, then Mission Control
-for x in (517, 575, 343):
+for x in (546, 604, 314):
     click(x, 678)
 d.key('ctrl-up')
 time.sleep(4)

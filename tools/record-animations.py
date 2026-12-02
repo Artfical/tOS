@@ -90,7 +90,7 @@ def click_at(x, y, sp=25.0):
 
 
 # ---- the script: the positions are those of a 1280 x 720 desktop
-DOCK = {'files': 343, 'terminal': 401, 'notepad': 517, 'calc': 575, 'settings': 865}
+DOCK = {'files': 314, 'terminal': 372, 'notepad': 546, 'calc': 604, 'settings': 894}   # (the App Store icon moved them)
 
 scene('tOS starts', 10.0)
 d.wait_serial(ser, 'session: recovery', 900)

@@ -160,4 +160,10 @@ void uihost_update_restart(void);            /* restart and install */
 unsigned uihost_build(void);
 const char *uihost_version(void);
 
+
+/* App Store (tpkg_gui.h has the lists and the job's progress): start a job (TPKG_OP_*) -- an install or a removal takes the
+ * authorisation uihost_authorize() got, 0 = started, -1 = refused or busy; launch runs an installed app's command in a window */
+int  uihost_store_start(int op, const char *name);
+void uihost_store_launch(const char *command);
+
 #endif

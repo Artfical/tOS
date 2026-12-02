@@ -442,9 +442,10 @@ static uint32_t bsd_flock(int fd, int op)
 static int sock_of_fwd(proc_t *p, int fd);
 void lx_shseg_drop(const char *path);                 /* linux64.c: what a file shared through MAP_SHARED */
 void lx_shseg_rename(const char *from, const char *to);
+#define SCM_QMAX 256                                   /* descriptors in flight (a message may carry up to 64: Firefox sends a dozen at once) */
 static proc_t scm_holder;
 static int scm_ready;
-static struct { int used, key, hslot; uint32_t grp; } scm_q[16];   /* grp: the sendmsg it came with */
+static struct { int used, key, hslot; uint32_t grp; } scm_q[SCM_QMAX];   /* grp: the sendmsg it came with */
 static uint32_t scm_group;
 
 int scm_send_fds(int sock_fd, const int *fds, int n)
@@ -463,7 +464,7 @@ int scm_send_fds(int sock_fd, const int *fds, int n)
     for (int k = 0; k < n; k++) {
         int fd = fds[k];
         int q = -1, hs = -1;
-        for (int i = 0; i < 16; i++) if (!scm_q[i].used) { q = i; break; }
+        for (int i = 0; i < SCM_QMAX; i++) if (!scm_q[i].used) { q = i; break; }
         for (int i = 0; i < PROC_MAX_FDS; i++) if (scm_holder.fd[i] == -1) { hs = i; break; }
         if (q < 0 || hs < 0) return -ENFILE;
         int ss = fd - 3;                                    /* the slot that holds it */
@@ -496,10 +497,10 @@ int scm_recv_fds(int sock_fd, int *out, int max)
     if ((!v && (us < 0 || !lsock_is_unix(us))) || !scm_ready) return 0;
     int key = v ? PROC_FD_SPAIR_R(v) : 1000 + us, got = 0;
     uint32_t grp = 0;                                    /* the oldest message that has descriptors: only its own */
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < SCM_QMAX; i++)
         if (scm_q[i].used && scm_q[i].key == key && (!grp || scm_q[i].grp < grp)) grp = scm_q[i].grp;
     if (!grp) return 0;
-    for (int i = 0; i < 16 && got < max; i++) {
+    for (int i = 0; i < SCM_QMAX && got < max; i++) {
         if (!scm_q[i].used || scm_q[i].key != key || scm_q[i].grp != grp) continue;
         int ds = -1;
         for (int k = 0; k < PROC_MAX_FDS; k++) if (p->fd[k] == -1) { ds = k; break; }
@@ -773,10 +774,17 @@ static void write_cpu_files(void)
 
 static int etc_special(const char *path)
 {
-    if (!strncmp(path, "/sys/devices/system/cpu", 23)) return write_cpu_files(), 1;
-    if (!strcmp(path, "/etc/resolv.conf") || !strcmp(path, "/etc/hosts")) return write_net_files(), 1;
-    if (!strcmp(path, "/etc/passwd") || !strcmp(path, "/etc/group")) return write_account_files(), 1;
-    return 0;
+    int which = !strncmp(path, "/sys/devices/system/cpu", 23) ? 1 :
+                (!strcmp(path, "/etc/resolv.conf") || !strcmp(path, "/etc/hosts")) ? 2 :
+                (!strcmp(path, "/etc/passwd") || !strcmp(path, "/etc/group")) ? 3 : 0;
+    if (!which) return 0;
+    auth_saved_t saved;                     /* the system makes these, whoever asked (a normal user may not write /etc) */
+    auth_become(0, 0, &saved);
+    if (which == 1) write_cpu_files();
+    else if (which == 2) write_net_files();
+    else write_account_files();
+    auth_restore(&saved);
+    return 1;
 }
 
 /* a sockaddr_un's path as an absolute one ("@name" for an abstract socket): 0, or an error */
@@ -1989,9 +1997,9 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
 
     /* /proc: files made up from the system's state; the text is written into a temporary file the program then reads */
     if (procfs_is(path) && strncmp(path, "/proc/self/fd/", 14) != 0 && path[5] == '/') {
-        char *txt = malloc(8192);
+        char *txt = malloc(262144);
         if (!txt) return (uint32_t)-ENOMEM;
-        int tl = procfs_gen(path, txt, 8192);
+        int tl = procfs_gen(path, txt, 262144);
         if (tl >= 0) {
             static uint32_t proc_seq;
             char tmp[64] = "/tmp/.proc/", num[12];
@@ -2641,13 +2649,11 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             return 0;
 
         case 242: /* sched_getaffinity: one CPU (glibc counts processors from it, V8 needs that count) */
-            if (a && a != task_get_pid()) return (uint32_t)-ESRCH;
             if (b < 4) return (uint32_t)-EINVAL;
             if (!user_wr_ok(c, 4)) return (uint32_t)-EFAULT;
             { uint32_t one = 1; memcpy((void *)(uintptr_t)c, &one, 4); }
             return 4;
         case 241: /* sched_setaffinity: accepted, there is only the one CPU */
-            if (a && a != task_get_pid()) return (uint32_t)-ESRCH;
             return 0;
 
         case LINUX_SYS_ARCH_PRCTL:              /* x86-64's call; i386 programs only probe for it */

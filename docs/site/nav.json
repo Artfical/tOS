@@ -54,6 +54,10 @@
       "section": "Apps",
       "items": [
         {
+          "slug": "appstore",
+          "label": "App Store"
+        },
+        {
           "slug": "tfire",
           "label": "tFire, the web browser"
         },

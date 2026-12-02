@@ -11,7 +11,7 @@
 
 #define TASK_NAME_MAX   32
 #define KERNEL_STACK_SZ 65536
-#define MAX_TASKS       96
+#define MAX_TASKS       320
 
 typedef struct task {
     uint64_t esp;           /* the kernel stack pointer of a task that is not running: its registers_t frame */

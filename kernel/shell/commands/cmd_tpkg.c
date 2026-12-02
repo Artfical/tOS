@@ -13,6 +13,27 @@
 #include "png.h"
 #include "build.h"
 #include "service.h"
+#include "scheduler.h"
+#include "tpkg_gui.h"
+
+/* The App Store runs these same routines on a task of its own: what they would print to the terminal is kept as
+ * the job's last line instead (gui_mode), and the download's progress as a percentage. */
+static int gui_mode, gui_pct;
+static char gui_cur[96], gui_what[96];
+
+static void tp_write(const char *s)
+{
+    if (!gui_mode) { terminal_writestring(s); return; }
+    for (; *s; s++) {
+        if (*s == '\n') { if (gui_cur[0]) strcpy(gui_what, gui_cur); gui_cur[0] = 0; continue; }
+        uint32_t n = (uint32_t)strlen(gui_cur);
+        if (n < sizeof(gui_cur) - 1) { gui_cur[n] = *s; gui_cur[n + 1] = 0; }
+    }
+    if (gui_cur[0]) strcpy(gui_what, gui_cur);
+}
+static void tp_putc(char c) { char t[2] = { c, 0 }; if (gui_mode) tp_write(t); else terminal_putchar(c); }
+#define terminal_writestring tp_write
+#define terminal_putchar tp_putc
 
 /* tpkg: tOS's package manager. Packages live on update.artfical.com:
  *   GET https://update.artfical.com/pkg/api/list
@@ -383,6 +404,7 @@ static void on_progress(int received)
     uint32_t got = dl_part + (uint32_t)received;
     uint32_t pct = dl_total ? (uint32_t)((uint64_t)got * 100 / dl_total) : 0;
     if (pct > 100) pct = 100;
+    if (gui_mode) { gui_pct = (int)pct; return; }
     if (pct >= dl_shown + 10) {
         dl_shown = pct - pct % 10;
         terminal_writestring(" ");
@@ -1107,6 +1129,161 @@ static void tpkg_which(const char *cmd)
         terminal_writestring(")");
     }
     terminal_putchar('\n');
+}
+
+
+/* ---- for the App Store ---- */
+
+static tpkg_app_t gui_apps[TPKG_GUI_MAX];
+static int gui_napps;
+static unsigned gui_gen;
+static tpkg_job_t gui_job;
+static int gui_op;
+static char gui_name[40];
+
+int tpkg_gui_apps(const tpkg_app_t **list) { *list = gui_apps; return gui_napps; }
+unsigned tpkg_gui_gen(void) { return gui_gen; }
+const tpkg_job_t *tpkg_gui_job(void)
+{
+    if (gui_job.state == TPKG_WORKING) { gui_job.pct = gui_pct; strcpy(gui_job.what, gui_what); }
+    return &gui_job;
+}
+
+/* one line of the store list: name|title|category|icon|command|description|shot1,shot2 and the long text after a tab-less 8th field */
+static void store_parse(const char *store, const char *list)
+{
+    int n = 0;
+    for (const char *p = store; p && *p && n < TPKG_GUI_MAX;) {
+        const char *line = p;
+        while (*p && *p != '\n') p++;
+        uint32_t ll = (uint32_t)(p - line);
+        if (*p) p++;
+        if (!ll || line[0] == '#') continue;
+        char buf[1024];
+        if (ll >= sizeof(buf)) ll = sizeof(buf) - 1;
+        memcpy(buf, line, ll);
+        buf[ll] = 0;
+        char *c = buf, shots[300] = "";
+        tpkg_app_t *a = &gui_apps[n];
+        memset(a, 0, sizeof(*a));
+        field_copy(&c, a->name, sizeof(a->name));
+        field_copy(&c, a->title, sizeof(a->title));
+        field_copy(&c, a->category, sizeof(a->category));
+        field_copy(&c, a->icon, sizeof(a->icon));
+        field_copy(&c, a->command, sizeof(a->command));
+        field_copy(&c, a->desc, sizeof(a->desc));
+        field_copy(&c, shots, sizeof(shots));
+        field_copy(&c, a->text, sizeof(a->text));
+        tpkg_entry_t e;
+        if (!find_entry(list, a->name, &e)) continue;       /* in the store, but not built for this tOS */
+        strcpy(a->version, e.version);
+        a->size = e.size;
+        for (char *q = shots; *q && a->nshots < TPKG_GUI_SHOTS;) {
+            char *end = q;
+            while (*end && *end != ',') end++;
+            char more = *end;
+            *end = 0;
+            if (*q && strlen(q) < sizeof(a->shots[0])) strcpy(a->shots[a->nshots++], q);
+            if (!more) break;
+            q = end + 1;
+        }
+        char iv[32];
+        if (db_find(a->name, iv, 0)) {
+            a->installed = 1;
+            strcpy(a->inst_version, iv);
+            a->update = strcmp(iv, e.version) != 0;
+        }
+        n++;
+    }
+    gui_napps = n;
+    gui_gen++;
+}
+
+static char *get_text(uint32_t ip, const char *host, const char *path)
+{
+    uint8_t *resp = malloc(TPKG_LIST_CAP);
+    if (!resp) return 0;
+    int n = https_get(ip, host, 443, path, resp, TPKG_LIST_CAP - 1);
+    int he = n > 12 ? header_end(resp, n) : -1;
+    char *out = 0;
+    if (n > 12 && !strncmp((char *)resp + 9, "200", 3) && he >= 0) {
+        uint32_t bl = (uint32_t)(n - he);
+        out = malloc(bl + 1);
+        if (out) { memcpy(out, resp + he, bl); out[bl] = 0; }
+    }
+    free(resp);
+    return out;
+}
+
+static void gui_task(void)
+{
+    auth_saved_t saved;
+    auth_become(0, 0, &saved);
+    gui_mode = 1; gui_pct = 0; gui_cur[0] = 0; gui_what[0] = 0;
+    int ok = 0;
+    uint32_t ip;
+    if (gui_op == TPKG_OP_REMOVE) {
+        char ver[32], dir[VFS_NAME_LEN];
+        if (db_find(gui_name, ver, dir)) { tpkg_remove(gui_name, 0); ok = !db_find(gui_name, 0, 0); }
+        if (!ok && !gui_what[0]) strcpy(gui_what, "It could not be removed.");
+        char *list = read_whole(TPKG_CACHE_FILE, 0);
+        char *store = read_whole("/system/tpkg_store.tmbl", 0);
+        if (list && store) store_parse(store, list);
+        if (list) free(list);
+        if (store) free(store);
+    } else if (dns_resolve(TPKG_HOST, &ip) != 0) {
+        strcpy(gui_what, "No connection to update.artfical.com. Check the network.");
+    } else {
+        char tmp[64];
+        strcpy(tmp, "Looking for apps...");
+        strcpy(gui_what, tmp);
+        char *list = fetch_list(ip, 1);
+        char *store = 0;                                   /* the store's list: from apps.artfical.com, or else from the package server */
+        {
+            uint32_t aip;
+            if (dns_resolve("apps.artfical.com", &aip) == 0) store = get_text(aip, "apps.artfical.com", "/store.txt");
+            if (!store) store = get_text(ip, TPKG_HOST, "/pkg/api/store");
+        }
+        if (store) write_whole("/system/tpkg_store.tmbl", store, (uint32_t)strlen(store));
+        else store = read_whole("/system/tpkg_store.tmbl", 0);
+        if (!list || !store) strcpy(gui_what, "The app list could not be fetched.");
+        else {
+            ok = 1;
+            if (gui_op == TPKG_OP_INSTALL) {
+                gui_what[0] = 0;
+                ok = tpkg_install(ip, gui_name, list);
+                if (g_sigs) { free(g_sigs); g_sigs = 0; }
+                if (!ok && !gui_what[0]) strcpy(gui_what, "It could not be installed.");
+            }
+            if (ok || gui_op == TPKG_OP_REFRESH || gui_op == TPKG_OP_INSTALL) {
+                int keep = ok;
+                store_parse(store, list);
+                ok = keep || gui_op == TPKG_OP_REFRESH;
+                if (gui_op == TPKG_OP_REFRESH) gui_what[0] = 0;
+            }
+        }
+        if (list) free(list);
+        if (store) free(store);
+    }
+    gui_mode = 0;
+    auth_restore(&saved);
+    gui_job.pct = ok ? 100 : gui_pct;
+    strcpy(gui_job.what, gui_what);
+    gui_job.state = ok ? TPKG_DONE : TPKG_FAILED;
+    task_exit();
+}
+
+int tpkg_gui_start(int op, const char *name)
+{
+    if (gui_job.state == TPKG_WORKING) return -1;
+    gui_job.state = TPKG_WORKING;
+    gui_job.op = op; gui_job.pct = 0;
+    strncpy(gui_job.name, name ? name : "", sizeof(gui_job.name) - 1);
+    gui_job.what[0] = 0;
+    gui_op = op;
+    strncpy(gui_name, name ? name : "", sizeof(gui_name) - 1);
+    if (task_spawn(gui_task, "appstore") < 0) { gui_job.state = TPKG_FAILED; strcpy(gui_job.what, "Could not start."); return -1; }
+    return 0;
 }
 
 void cmd_tpkg(int argc, char **args)
