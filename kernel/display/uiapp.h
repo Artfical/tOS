@@ -59,6 +59,7 @@ struct uiapp {
     int w, h;                /* current content size */
     int dirty;
     char title[48];          /* shown in the title bar; starts as the class title */
+    char icon[24];           /* an app of the desktop's list (wm_gfx.c apps) this window stands for, when it is not its class's own: a Linux program's */
 };
 
 /* every native app, in launcher order */

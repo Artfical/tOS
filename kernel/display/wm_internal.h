@@ -71,6 +71,7 @@ extern int wm_gfx_mode;              /* 1 when the graphical desktop is running 
 void wm_focus_window(window_t *w);
 void wm_close_window(window_t *w);
 void wm_open_terminal(const char *cmd);
+void wm_open_terminal_hidden(const char *cmd);
 int  wm_term_max_view_offset(window_t *w);
 void wm_desktop_new_folder(void);
 void wm_desktop_new_file(void);

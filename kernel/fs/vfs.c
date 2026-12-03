@@ -49,7 +49,7 @@ typedef struct {
 } fd_entry_t;
 
 static mount_t mounts[VFS_MAX_MOUNTS];
-static fd_entry_t fd_table[VFS_MAX_FDS];
+static fd_entry_t fd_table[VFS_GLOBAL_FDS];
 static int mount_count = 0;
 static int next_fd = 3;
 
@@ -124,7 +124,7 @@ int vfs_unmount(const char *path)
         if (!mounts[i].used) continue;
         if (mounts[i].path_len == 0) continue;
         if (strcmp(mounts[i].path, abs) == 0) {
-            for (int f = 0; f < VFS_MAX_FDS; f++) {
+            for (int f = 0; f < VFS_GLOBAL_FDS; f++) {
                 if (fd_table[f].used && fd_table[f].mount_idx == i) return -1;
             }
             mounts[i].used = 0;
@@ -143,7 +143,7 @@ int vfs_unmount_force(const char *path)
     abspath_into(path, abs);
     for (int i = 0; i < mount_count; i++) {
         if (!mounts[i].used || mounts[i].path_len == 0 || strcmp(mounts[i].path, abs)) continue;
-        for (int f = 0; f < VFS_MAX_FDS; f++)
+        for (int f = 0; f < VFS_GLOBAL_FDS; f++)
             if (fd_table[f].used && fd_table[f].mount_idx == i) fd_table[f].used = 0;
         mounts[i].used = 0;
         mounts[i].ops = 0;
@@ -341,7 +341,7 @@ int vfs_open(const char *path, int flags)
     if (fd < 0) return -1;
     if (created) own_new(m, abs, 0);
 
-    for (int i = 0; i < VFS_MAX_FDS; i++) {
+    for (int i = 0; i < VFS_GLOBAL_FDS; i++) {
         if (!fd_table[i].used) {
             fd_table[i].used = 1;
             fd_table[i].fd = fd;
@@ -360,7 +360,7 @@ int vfs_open(const char *path, int flags)
 
 int vfs_close(int fd)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fd_table[fd].used) return -1;
+    if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     int ret = 0;
     if (m->ops && m->ops->close)
@@ -371,7 +371,7 @@ int vfs_close(int fd)
 
 int vfs_read(int fd, void *buf, uint32_t size)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fd_table[fd].used) return -1;
+    if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->read) return -1;
     return m->ops->read(m->private_data, fd_table[fd].fd, buf, size);
@@ -379,7 +379,7 @@ int vfs_read(int fd, void *buf, uint32_t size)
 
 int vfs_write(int fd, const void *buf, uint32_t size)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fd_table[fd].used) return -1;
+    if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->write) return -1;
     return m->ops->write(m->private_data, fd_table[fd].fd, buf, size);
@@ -387,7 +387,7 @@ int vfs_write(int fd, const void *buf, uint32_t size)
 
 int vfs_lseek(int fd, uint32_t offset, int whence)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fd_table[fd].used) return -1;
+    if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->lseek) return -1;
     return m->ops->lseek(m->private_data, fd_table[fd].fd, offset, whence);
@@ -395,7 +395,7 @@ int vfs_lseek(int fd, uint32_t offset, int whence)
 
 int vfs_ftruncate(int fd, uint32_t size)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fd_table[fd].used) return -1;
+    if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->truncate) return -2;
     return m->ops->truncate(m->private_data, fd_table[fd].fd, size);
@@ -403,7 +403,7 @@ int vfs_ftruncate(int fd, uint32_t size)
 
 int vfs_fd_get_path(int fd, char *buf, uint32_t size)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fd_table[fd].used || !buf || size == 0)
+    if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used || !buf || size == 0)
         return -1;
     uint32_t i = 0;
     while (i + 1 < size && fd_table[fd].path[i]) {

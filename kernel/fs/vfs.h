@@ -3,7 +3,9 @@
 
 #include <stdint.h>
 
-#define VFS_MAX_FDS      128
+#define VFS_MAX_FDS      128                                    /* open files in one file system */
+#define VFS_GLOBAL_FDS   896                                    /* open files in all of them: Firefox keeps hundreds (every shared memory is a file) */
+#define RAMFS_MAX_FDS    896
 #define VFS_MAX_MOUNTS   16
 #define VFS_NAME_LEN     256
 

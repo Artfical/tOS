@@ -117,11 +117,11 @@ static proc_t *proc_slot(void)
 }
 
 /* Several descriptors (dup, a fork) can stand for one open file and then share its place: how many more than one hold each VFS descriptor */
-uint8_t proc_vfd_extra[VFS_MAX_FDS];
-void proc_vfd_ref(int vfd) { if (vfd >= 0 && vfd < VFS_MAX_FDS && proc_vfd_extra[vfd] < 255) proc_vfd_extra[vfd]++; }
+uint8_t proc_vfd_extra[VFS_GLOBAL_FDS];
+void proc_vfd_ref(int vfd) { if (vfd >= 0 && vfd < VFS_GLOBAL_FDS && proc_vfd_extra[vfd] < 255) proc_vfd_extra[vfd]++; }
 void proc_vfd_unref(int vfd)
 {
-    if (vfd >= 0 && vfd < VFS_MAX_FDS && proc_vfd_extra[vfd]) { proc_vfd_extra[vfd]--; return; }
+    if (vfd >= 0 && vfd < VFS_GLOBAL_FDS && proc_vfd_extra[vfd]) { proc_vfd_extra[vfd]--; return; }
     vfs_close(vfd);
 }
 

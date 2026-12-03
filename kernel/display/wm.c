@@ -522,6 +522,13 @@ void wm_open_terminal(const char *cmd)
     wm_focused = w;
 }
 
+/* a command in a Terminal that is minimised at once: for a program that opens a window of its own (the Dock starts Firefox this way) */
+void wm_open_terminal_hidden(const char *cmd)
+{
+    wm_open_terminal(cmd);
+    if (wm_focused && wm_focused->open && wm_focused->kind == WIN_KIND_TERMINAL) wm_focused->minimized = 1;
+}
+
 static void wm_open_notepad(void)
 {
     int slot = wm_find_free_slot();

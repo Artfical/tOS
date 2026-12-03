@@ -496,19 +496,29 @@ int scm_recv_fds(int sock_fd, int *out, int max)
     int us = v ? -1 : sock_of_fwd(p, sock_fd);
     if ((!v && (us < 0 || !lsock_is_unix(us))) || !scm_ready) return 0;
     int key = v ? PROC_FD_SPAIR_R(v) : 1000 + us, got = 0;
-    uint32_t grp = 0;                                    /* the oldest message that has descriptors: only its own */
-    for (int i = 0; i < SCM_QMAX; i++)
-        if (scm_q[i].used && scm_q[i].key == key && (!grp || scm_q[i].grp < grp)) grp = scm_q[i].grp;
-    if (!grp) return 0;
-    for (int i = 0; i < SCM_QMAX && got < max; i++) {
-        if (!scm_q[i].used || scm_q[i].key != key || scm_q[i].grp != grp) continue;
-        int ds = -1;
-        for (int k = 0; k < PROC_MAX_FDS; k++) if (p->fd[k] == -1) { ds = k; break; }
-        if (ds < 0) break;
-        if (syscall_fd_inherit(&scm_holder, scm_q[i].hslot, p, ds) < 0) break;
-        proc_fd_close(&scm_holder, scm_q[i].hslot);
-        scm_q[i].used = 0;
-        out[got++] = ds + 3;
+    /* every message's descriptors that are queued, oldest first and none split, as long as they fit: a program may read the
+     * data of two messages in one go (tOS does not stop at the edge of a message, as Linux does where descriptors travel),
+     * and wants the descriptors of both with it. */
+    uint32_t last = 0;
+    for (;;) {
+        uint32_t grp = 0;                                    /* the oldest message not taken yet */
+        int count = 0;
+        for (int i = 0; i < SCM_QMAX; i++)
+            if (scm_q[i].used && scm_q[i].key == key && scm_q[i].grp > last && (!grp || scm_q[i].grp < grp)) grp = scm_q[i].grp;
+        if (!grp) break;
+        for (int i = 0; i < SCM_QMAX; i++) if (scm_q[i].used && scm_q[i].key == key && scm_q[i].grp == grp) count++;
+        if (got + count > max) break;
+        for (int i = 0; i < SCM_QMAX; i++) {
+            if (!scm_q[i].used || scm_q[i].key != key || scm_q[i].grp != grp) continue;
+            int ds = -1;
+            for (int k = 0; k < PROC_MAX_FDS; k++) if (p->fd[k] == -1) { ds = k; break; }
+            if (ds < 0) return got;
+            if (syscall_fd_inherit(&scm_holder, scm_q[i].hslot, p, ds) < 0) return got;
+            proc_fd_close(&scm_holder, scm_q[i].hslot);
+            scm_q[i].used = 0;
+            out[got++] = ds + 3;
+        }
+        last = grp;
     }
     return got;
 }

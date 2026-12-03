@@ -18,12 +18,12 @@ typedef struct {
     int used;
 } ramfs_fd_t;
 
-static ramfs_fd_t fds[VFS_MAX_FDS];
+static ramfs_fd_t fds[RAMFS_MAX_FDS];
 static int ramfs_next_fd = 3;
 
 static int ino_has_open_fd(uint32_t ino)
 {
-    for (int i = 0; i < VFS_MAX_FDS; i++)
+    for (int i = 0; i < RAMFS_MAX_FDS; i++)
         if (fds[i].used && fds[i].ino == ino) return 1;
     return 0;
 }
@@ -342,7 +342,7 @@ int ramfs_vfs_open(const char *path, int flags)
             tn->size = 0;
         }
     }
-    for (int i = 0; i < VFS_MAX_FDS; i++) {
+    for (int i = 0; i < RAMFS_MAX_FDS; i++) {
         if (!fds[i].used) {
             fds[i].used = 1;
             fds[i].ino = ino;
@@ -357,7 +357,7 @@ int ramfs_vfs_open(const char *path, int flags)
 
 int ramfs_vfs_close(int fd)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fds[fd].used) return -1;
+    if (fd < 0 || fd >= RAMFS_MAX_FDS || !fds[fd].used) return -1;
     fds[fd].used = 0;
     ramfs_inode_t *o = iget(fds[fd].ino);
     if (o && o->orphan && !ino_has_open_fd(fds[fd].ino)) {     /* unlinked while open, and this was the last one */
@@ -369,7 +369,7 @@ int ramfs_vfs_close(int fd)
 
 int ramfs_vfs_read(int fd, void *buf, uint32_t size)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fds[fd].used) return -1;
+    if (fd < 0 || fd >= RAMFS_MAX_FDS || !fds[fd].used) return -1;
     ramfs_inode_t *n = iget(fds[fd].ino);
     if (!n || (n->mode & S_IFDIR)) return -1;
     uint32_t avail = n->size > fds[fd].offset ? n->size - fds[fd].offset : 0;
@@ -382,7 +382,7 @@ int ramfs_vfs_read(int fd, void *buf, uint32_t size)
 
 int ramfs_vfs_write(int fd, const void *buf, uint32_t size)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fds[fd].used) return -1;
+    if (fd < 0 || fd >= RAMFS_MAX_FDS || !fds[fd].used) return -1;
     ramfs_inode_t *n = iget(fds[fd].ino);
     if (!n || (n->mode & S_IFDIR)) return -1;
     uint32_t new_size = fds[fd].offset + size;
@@ -417,7 +417,7 @@ int ramfs_vfs_write(int fd, const void *buf, uint32_t size)
 static int ramfs_truncate_stub(void *ctx, int fd, uint32_t size)
 {
     (void)ctx;
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fds[fd].used) return -1;
+    if (fd < 0 || fd >= RAMFS_MAX_FDS || !fds[fd].used) return -1;
     ramfs_inode_t *n = iget(fds[fd].ino);
     if (!n || (n->mode & S_IFDIR)) return -1;
     if (size > n->size) {
@@ -438,7 +438,7 @@ static int ramfs_truncate_stub(void *ctx, int fd, uint32_t size)
 
 int ramfs_vfs_lseek(int fd, uint32_t offset, int whence)
 {
-    if (fd < 0 || fd >= VFS_MAX_FDS || !fds[fd].used) return -1;
+    if (fd < 0 || fd >= RAMFS_MAX_FDS || !fds[fd].used) return -1;
     ramfs_inode_t *n = iget(fds[fd].ino);
     if (!n) return -1;
     if (whence == 0) fds[fd].offset = offset;

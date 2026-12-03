@@ -5,6 +5,12 @@
 #include "memory.h"
 #include "paging.h"
 
+/* The window shows the top left of the X server's screen (up to 1024 x 768), as big as the window is; a window bigger than that shows the
+ * screen scaled up. The window manager (tos-wm, in the xorg package) fits the program's windows to that part: the size is in
+ * /tmp/.tos-x.size, and the title and icon it finds for the program come back in /tmp/.tos-x.title. */
+#define SIZE_FILE "/tmp/.tos-x.size"
+#define TITLE_FILE "/tmp/.tos-x.title"
+
 /* Linux programs' window: a bitmap of shared pages (800 x 560, 32 bits, one page per row) the program draws in through
  * /dev/fb0, and an evdev device that tells it about the pointer and the keys. */
 
@@ -28,6 +34,9 @@ typedef struct {
     uint32_t last_ms;
     int mx, my;                    /* where the X server's pointer is (as far as it has been told) */
     int tx, ty;                    /* where the desktop's pointer is: what the X server is to be told */
+    int cw, ch, vw, vh;            /* the window's size, and the part of the screen it shows */
+    uint32_t title_ms;
+    char title_seen[96];
     /* /dev/dri/card0: dumb buffers (a page per row, like the window's own), what is shown, and flip-complete events */
     struct { int used; uint32_t w, h, npg; uint32_t pg[DRM_MAXROWS]; } gem[DRM_NGEM];
     struct { int used; uint32_t id, handle, w, h; } fbs[DRM_NFB];
@@ -73,6 +82,8 @@ static void sync(fbw_t *f) { if (cur_dev == 0) flush_pointer(f); push(f, EV_SYN,
 
 static void pointer(fbw_t *f, int x, int y)
 {
+    if (f->cw > 0 && f->vw > 0 && f->vw != f->cw) x = x * f->vw / f->cw;      /* a scaled window: into the screen's own pixels */
+    if (f->ch > 0 && f->vh > 0 && f->vh != f->ch) y = y * f->vh / f->ch;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (x >= TFBW_W) x = TFBW_W - 1;
@@ -177,6 +188,7 @@ static void fb_init(uiapp_t *a, const char *arg)
         f->pg[y] = ph;
     }
     strncpy(a->title, "Linux program", sizeof(a->title) - 1);
+    f->cw = TFBW_DEF_W; f->ch = TFBW_DEF_H;                  /* (vw, vh: set by the first draw, which writes the size file) */
     f->mx = f->my = -1;
     f->tx = f->ty = -1;
     f->next_fb = 100;                                 /* DRM framebuffer ids (0 is no framebuffer) */
@@ -187,20 +199,48 @@ static void fb_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
 {
     fbw_t *f = a->st;
     gfx_fill(s, x, y, w, h, 0x000000);
-    int c0 = x < s->cx0 ? s->cx0 - x : 0;                              /* the columns of the bitmap that are inside the clip */
-    int c1 = TFBW_W < w ? TFBW_W : w;
-    if (x + c1 > s->cx1) c1 = s->cx1 - x;
-    if (c1 <= c0) return;
+    /* the part of the screen the window shows: the window's size, or (when that is more than the screen) the screen's, in the window's shape */
+    int vw = w, vh = h;
+    if (vw > TFBW_W) { vh = vh * TFBW_W / vw; vw = TFBW_W; }
+    if (vh > TFBW_H) { vw = vw * TFBW_H / vh; vh = TFBW_H; }
+    if (vw < 64) vw = 64;
+    if (vh < 64) vh = 64;
+    f->cw = w; f->ch = h;
+    if (vw != f->vw || vh != f->vh) {
+        f->vw = vw; f->vh = vh;
+        char sz[24] = "";
+        ui_num(sz, vw); strcat(sz, " "); ui_num(sz, vh); strcat(sz, "\n");
+        uihost_write(SIZE_FILE, sz, (uint32_t)strlen(sz));
+    }
     int sg = -1;                                       /* a DRM program's buffer on the screen (SETCRTC, PAGE_FLIP) replaces the window's pixels */
     if (f->crtc_on)
         for (int i = 0; i < DRM_NFB; i++)
             if (f->fbs[i].used && f->fbs[i].id == f->scan_fb && f->gem[f->fbs[i].handle - 1].used) sg = (int)f->fbs[i].handle - 1;
-    for (int row = 0; row < TFBW_H && row < h; row++) {
-        uint32_t src = sg >= 0 ? ((uint32_t)row < f->gem[sg].h ? f->gem[sg].pg[row] : 0) : f->pg[row];
-        if (!src) continue;
+    if (vw == w && vh == h) {                          /* 1:1: a row at a time */
+        int c0 = x < s->cx0 ? s->cx0 - x : 0;
+        int c1 = vw;
+        if (x + c1 > s->cx1) c1 = s->cx1 - x;
+        if (c1 <= c0) return;
+        for (int row = 0; row < vh; row++) {
+            uint32_t src = sg >= 0 ? ((uint32_t)row < f->gem[sg].h ? f->gem[sg].pg[row] : 0) : f->pg[row];
+            if (!src) continue;
+            int dy = y + row;
+            if (dy < s->cy0 || dy >= s->cy1) continue;
+            memcpy(&s->px[dy * s->w + x + c0], (const uint32_t *)P2V(src) + c0, (size_t)(c1 - c0) * 4);
+        }
+        return;
+    }
+    for (int row = 0; row < h; row++) {                /* scaled up (nearest pixel) */
         int dy = y + row;
         if (dy < s->cy0 || dy >= s->cy1) continue;
-        memcpy(&s->px[dy * s->w + x + c0], (const uint32_t *)P2V(src) + c0, (size_t)(c1 - c0) * 4);   /* a row at a time */
+        int sr = row * vh / h;
+        uint32_t src = sg >= 0 ? ((uint32_t)sr < f->gem[sg].h ? f->gem[sg].pg[sr] : 0) : f->pg[sr];
+        if (!src) continue;
+        const uint32_t *line = (const uint32_t *)P2V(src);
+        int c0 = x < s->cx0 ? s->cx0 - x : 0, c1 = w;
+        if (x + c1 > s->cx1) c1 = s->cx1 - x;
+        uint32_t *dst = &s->px[dy * s->w + x];
+        for (int col = c0; col < c1; col++) dst[col] = line[col * vw / w];
     }
 }
 
@@ -208,6 +248,23 @@ static int fb_tick(uiapp_t *a)
 {
     fbw_t *f = a->st;
     uint32_t now = uihost_ms();
+    if (now - f->title_ms > 700) {                    /* what the window manager found for the program: its name and which icon it is */
+        f->title_ms = now;
+        uint8_t *d; uint32_t n;
+        if (uihost_read(TITLE_FILE, &d, &n) == 0) {
+            char buf[96];
+            uint32_t k = n < sizeof(buf) - 1 ? n : (uint32_t)sizeof(buf) - 1;
+            memcpy(buf, d, k); buf[k] = 0;
+            free(d);
+            if (strcmp(buf, f->title_seen)) {
+                strcpy(f->title_seen, buf);
+                char *nl = strchr(buf, '\n');
+                if (nl) *nl++ = 0;
+                if (buf[0]) { strncpy(a->title, buf, sizeof(a->title) - 1); a->title[sizeof(a->title) - 1] = 0; }
+                if (nl) { char *e = strchr(nl, '\n'); if (e) *e = 0; strncpy(a->icon, nl, sizeof(a->icon) - 1); a->icon[sizeof(a->icon) - 1] = 0; }
+            }
+        }
+    }
     if (now - f->last_ms < 66) return 0;
     f->last_ms = now;
     return 1;                                         /* the program draws whenever it likes: repaint ~15 times a second */
@@ -223,7 +280,7 @@ static void fb_close(uiapp_t *a)
 }
 
 const uiapp_class_t app_fbwin = {
-    "fbwin", "Linux program", "terminal", TFBW_W, TFBW_H, 0, (int)sizeof(fbw_t),
+    "fbwin", "Linux program", "terminal", TFBW_DEF_W, TFBW_DEF_H, 1, (int)sizeof(fbw_t),
     fb_init, fb_draw, fb_press, fb_drag, fb_release, fb_key, fb_wheel, fb_tick, fb_close,
     0, 0, 0, fb_hover, 0,
 };
@@ -371,10 +428,10 @@ static void put_u32(uint64_t p, uint32_t v) { memcpy((void *)(uintptr_t)p, &v, 4
 static void drm_mode(uint8_t *m)                      /* struct drm_mode_modeinfo (68 bytes): 800x560 at 60 Hz */
 {
     memset(m, 0, 68);
-    uint32_t clock = 36000, vref = 60, flags = 5, type = 72;     /* PHSYNC | PVSYNC; PREFERRED | DRIVER */
-    uint16_t t[10] = { TFBW_W, 832, 912, 1000, 0, TFBW_H, 563, 568, 600, 0 };
+    uint32_t clock = 65000, vref = 60, flags = 5, type = 72;     /* PHSYNC | PVSYNC; PREFERRED | DRIVER */
+    uint16_t t[10] = { TFBW_W, 1048, 1184, 1344, 0, TFBW_H, 771, 777, 806, 0 };
     memcpy(m, &clock, 4); memcpy(m + 4, t, 20); memcpy(m + 24, &vref, 4); memcpy(m + 28, &flags, 4); memcpy(m + 32, &type, 4);
-    memcpy(m + 36, "800x560", 8);
+    memcpy(m + 36, "1024x768", 9);
 }
 static int drm_fb_find(fbw_t *f, uint32_t id) { for (int i = 0; i < DRM_NFB; i++) if (f->fbs[i].used && f->fbs[i].id == id) return i; return -1; }
 static void drm_gem_free(fbw_t *f, uint32_t h)

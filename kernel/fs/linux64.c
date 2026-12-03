@@ -1468,6 +1468,26 @@ int linux64_fault_signal(registers_t *r, int vector, uint64_t cr2, uint64_t err)
                 h[16] = 0; strcat(l, h);
             }
             strcat(l, "\n"); serial_write(l);
+            {                                                   /* where the library the fault is in begins: the run of regions that touch, back from rip */
+                mm64_t *fm = mm_of(p);
+                uint64_t run = 0;
+                for (int i = 0; fm && i < fm->n; i++) if (fm->v[i].start <= r->rip && r->rip < fm->v[i].end) run = fm->v[i].start;
+                for (int again = run != 0, guard = 0; again && guard < 64; guard++) {
+                    again = 0;
+                    for (int i = 0; i < fm->n; i++) if (fm->v[i].end == run) { run = fm->v[i].start; again = 1; break; }
+                }
+                uint64_t vs = 0, pv = 0;                          /* the region rip is in, and the one just before it (a library's first segment) */
+                for (int i = 0; fm && i < fm->n; i++) if (fm->v[i].start <= r->rip && r->rip < fm->v[i].end) vs = fm->v[i].start;
+                for (int i = 0; fm && i < fm->n; i++) if (fm->v[i].end == vs) pv = fm->v[i].start;
+                char b[100] = "  region run 0x", hx[20];
+                uint64_t vv[3] = { run, vs, pv };
+                static const char *const nn[3] = { "", " rip's region 0x", " the one before 0x" };
+                for (int k = 0; k < 3; k++) {
+                    for (int i = 0; i < 16; i++) hx[i] = "0123456789abcdef"[(vv[k] >> (60 - 4 * i)) & 15];
+                    hx[16] = 0; if (k) strcat(b, nn[k]); strcat(b, hx);
+                }
+                strcat(b, "\n"); serial_write(b);
+            }
             if (logged == 1) {                                  /* once: the regions, to turn the addresses into offsets in the libraries */
                 static char mb[24576];
                 int mn = lx_maps_text(p, mb, (int)sizeof(mb) - 1);

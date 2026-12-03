@@ -6,8 +6,10 @@
 /* A window a Linux program draws in: /dev/fb0 is its pixels (shared pages the program maps) and
  * /dev/input/event0 is what the person does in it (pointer, buttons, keys, as evdev events). */
 
-#define TFBW_W 800
-#define TFBW_H 560
+#define TFBW_W 1024               /* the X server's screen: as big as one page a row allows */
+#define TFBW_H 768
+#define TFBW_DEF_W 800            /* the window starts this size and shows the part of the screen that fits it */
+#define TFBW_DEF_H 560
 #define TFBW_STRIDE 4096          /* bytes of a row: one page */
 
 int      fbwin_open(void);                          /* the window exists (made now when needed): 0, or -1 without a desktop */

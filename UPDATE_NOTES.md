@@ -1,26 +1,18 @@
-# App Store and Firefox
-
-## appstore | New
-- The App Store: an icon in the Dock opens a list of apps (Firefox, Wine, GCC, Python, Node.js, Git, Vim). Each has its icon, a short text, its version and size; click one for its page with a longer description and screenshots. **Get** installs it (it asks for your password; none in the live session) with a progress strip, **Open** starts it, **Update** installs a newer version, **Remove** takes it away.
-- The apps are the packages of update.artfical.com: the same signed, checked installer as `sudo tpkg install`.
-- apps.artfical.com is the same App Store as a web page (list, app pages with screenshots, the install command); tOS fetches its list and screenshots from there.
-
-![The App Store: Firefox, Wine, GCC, Python, Node.js, Git and Vim](docs/screenshots/appstore-list.png)
+# Firefox in the Dock, in a window that fits
 
 ## firefox | New
-- Firefox ESR 153.8 runs on tOS (get it from the App Store, or `sudo tpkg install firefox`, then `firefox`): tabs, the address bar, pages, the toolbar and its menus. The sandbox is off and there is no sound yet.
-- New packages: firefox 153.8.0esr and alsa-lib 1.2.12.
+- Firefox has its own name and icon: the window's title is Firefox (not "Linux program"), the title bar and the Dock show the Firefox logo, and once it is installed its icon waits in the Dock: click it to start. From the App Store, **Open** starts it without a Terminal window in the way.
+- Firefox (and every X program) fills its window: no black at the sides, and the window can be resized or made full screen. The X screen is 1024x768 now; a bigger window shows it scaled up.
 
-![Firefox on tOS, showing example.org](docs/screenshots/firefox-example.png)
+## terminal | New
+- tos-wm, a small window manager that `tos-x` starts (in the xorg package, 1.19.7-4): it keeps the program's windows as big as the desktop window, centres dialogs, and tells the desktop the program's name and icon.
 
 ## terminal | Fixed
-- Programs with many threads start: tOS allowed 96 threads in all, now 320 (Firefox alone uses dozens).
-- Programs find the network: `/etc/resolv.conf` and `/etc/hosts` are written by the system (a normal user could not create them, so no program resolved names), and `recvmmsg` exists now.
-- Programs can ask for their own stack (`pthread_getattr_np`): `sched_getaffinity` takes a thread's number, and `/proc/PID/maps` is no longer cut off after 8 KB.
-- Passing many files between programs over a socket (SCM_RIGHTS): up to 64 in one message instead of 8.
-- New Linux calls: `readahead`, `sendfile` (programs fall back to read and write), `sendmmsg`, `getpriority`, `setpriority`, `ioprio_get`, `ioprio_set`.
+- GTK 3 programs show their arrows, check marks and the file chooser's pictures: the new `gtk-data` package has the icon theme and the MIME database (`gtk3` brings it).
+- Firefox no longer closes its tabs: a program that reads two messages at once now gets the files that came with both (Firefox sends a descriptor along with its messages).
+- Open files: tOS allowed 128 at a time in all, now 896 (Firefox keeps hundreds, every shared memory is one).
+- `libffi`, `pcre2` and `expat` no longer pull in GCC: installing Firefox is 47 MB smaller.
 
 ## terminal | Developers
-- Documentation: App Store. The server's `store.txt` (`/pkg/api/store`) says which packages are apps. `tools/firefox/mozconfig` and `.github/workflows/firefox.yml` build Firefox on GitHub Actions.
-- The screenshot and recording scripts know the Dock's new icon positions.
-- A fault that kills a 64-bit program is now written to the serial log with its address and the program's memory regions.
+- Documentation: Windowed programs (X11) and GTK programs say how the window, tos-wm and the icons work.
+- `tools/tos-wm.c` is the window manager; the Linux window (`/dev/fb0`) writes its size to `/tmp/.tos-x.size` and reads the title from `/tmp/.tos-x.title`.

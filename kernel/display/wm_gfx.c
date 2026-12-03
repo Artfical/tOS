@@ -134,6 +134,7 @@ static const app_t apps[] = {
     { "snake",       "Snake",         "snake",      WIN_KIND_SNAKE,       0, 0 },
     { "2048",        "2048",          "2048",       WIN_KIND_2048,        0, 0 },
     { "doom",        "DOOM",          "doom",       WIN_KIND_DOOM,        0, 0 },
+    { "firefox",     "Firefox",       "firefox",    WIN_KIND_NATIVE,      3, 0 },      /* (dock 3: in the Dock while it is open or installed; a Linux program window the window manager named so) */
     { "@about",      "About tOS",     "about",      WIN_KIND_PANEL,       0, PANEL_ABOUT },
 };
 #define NAPPS ((int)(sizeof(apps) / sizeof(apps[0])))
@@ -142,6 +143,8 @@ static const app_t *app_for_window(const window_t *w)
 {
     if (w->kind == WIN_KIND_NATIVE) {
         const uiapp_t *ap = w->native;
+        if (ap && ap->icon[0])                         /* a Linux program the window manager knows by name: that app's icon and Dock place */
+            for (int i = 0; i < NAPPS; i++) if (!strcmp(apps[i].id, ap->icon)) return &apps[i];
         for (int i = 0; i < NAPPS; i++) if (ap && !strcmp(apps[i].id, ap->cls->id)) return &apps[i];
         return 0;
     }
@@ -240,7 +243,8 @@ void wm_gfx_native_closed(window_t *w)
 static void launch(const app_t *a)
 {
     sound_click();
-    if (a->kind == WIN_KIND_PANEL) open_panel(a->panel, a->title);
+    if (!strcmp(a->id, "firefox")) wm_open_terminal_hidden("firefox");
+    else if (a->kind == WIN_KIND_PANEL) open_panel(a->panel, a->title);
     else if (wm_gfx_open_native(a->id, 0) == 0) { }
     else wm_open_app(a->id);
     dirty = 1;
@@ -914,11 +918,20 @@ typedef struct { int x, y, size; const app_t *app; int special; } dock_slot_t;
 static dock_slot_t dock[24];
 static int dock_n, dock_x, dock_w, dock_y;
 
+static int app_running(const app_t *a);
 static void layout_dock(void)
 {
     dock_n = 0;
     dock[dock_n++] = (dock_slot_t){ 0, 0, DOCK_ICON, 0, 1 };              /* launcher */
-    for (int i = 0; i < NAPPS; i++) if (apps[i].dock) dock[dock_n++] = (dock_slot_t){ 0, 0, DOCK_ICON, &apps[i], 0 };
+    for (int i = 0; i < NAPPS; i++) {
+        int show = apps[i].dock == 1;
+        if (apps[i].dock == 3) {                       /* an installed package's app (/system/pkg/<id>), or one that is open */
+            char pk[48] = "/system/pkg/";
+            strcat(pk, apps[i].id);
+            show = uihost_exists(pk) == 2 || app_running(&apps[i]);
+        }
+        if (show) dock[dock_n++] = (dock_slot_t){ 0, 0, DOCK_ICON, &apps[i], 0 };
+    }
     dock[dock_n++] = (dock_slot_t){ 0, 0, DOCK_ICON, 0, 2 };              /* trash */
     /* sizes: the icon under the pointer and its neighbours grow a little */
     for (int i = 0; i < dock_n; i++) {

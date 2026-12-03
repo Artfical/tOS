@@ -21,7 +21,7 @@ The App Store runs the same installer as `tpkg`: what it installs is under `/sys
 
 ## Firefox
 
-Firefox ESR 153 is in the store as an app of its own: tabs, the address bar, bookmarks, JavaScript. It runs in a window of the desktop (GTK 3 on the X server, `tos-x`); your profile is in `~/.tos-firefox`. Things to know:
+Firefox ESR 153 is in the store as an app of its own: tabs, the address bar, bookmarks, JavaScript. It runs in a window of the desktop (GTK 3 on the X server, `tos-x`) with its own name and icon, which fills its window and follows it when it is resized or made full screen. Once it is installed its icon is in the Dock: click it to start Firefox. Your profile is in `~/.tos-firefox`. The package is `firefox` (its build is in the tOS repository: `tools/firefox/mozconfig` and `.github/workflows/firefox.yml`; the packages are on GitHub as Artfical/tpkg-firefox). Things to know:
 
 - The first start takes a while, and the machine needs at least 3 GB of memory to install it and 2 GB to run it.
 - The sandbox is off for now (tOS has no seccomp or namespaces yet), so open only sites you trust.

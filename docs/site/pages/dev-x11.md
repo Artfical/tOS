@@ -60,7 +60,9 @@ Python's tkinter runs the same Tk, so use the Python form for now.
 
 ## The screen
 
-The X screen is the size of the tOS window (800x560 by default); the X program sees that as its screen.
+The X screen is 1024x768. The tOS window starts at 800x560 and shows the top left of that screen, as big as the window is (a window bigger than 1024x768 shows the screen scaled up). The window can be resized and made full screen: **tos-wm**, the small window manager `tos-x` starts, keeps the program's windows as big as the part that is shown, so the program fills its window with no black around it and follows it when it changes size. Dialogs (windows that are transient for another) keep their size and are centred; menus are left alone.
+
+tos-wm also tells the desktop what the program is: the window's title is the program's X class (Firefox's windows are class `firefox`, so the title is Firefox and the title bar and the Dock show the Firefox icon). It writes `/tmp/.tos-x.title` for that, and reads `/tmp/.tos-x.size`, which the window writes.
 
 ## Other X programs
 

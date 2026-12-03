@@ -24,7 +24,7 @@ Windows, the menu bar and pop-up menus, combo boxes and their lists, buttons, ch
 ## What does not work yet
 
 - The first window takes a minute to appear on a slow virtual machine.
-- GTK warns that it cannot load the small arrow pictures (it needs the shared MIME database): the arrows are missing, nothing else.
+- Icons and the MIME database come from the `gtk-data` package (the Adwaita icon theme in PNG sizes and the shared MIME database; `gtk3` brings it and `tos-x` puts it on `XDG_DATA_DIRS`): arrows, check marks and the file chooser's pictures are there.
 - No accessibility bridge and no D-Bus. The file chooser and drag and drop are untried.
 - The X server's own pointer is drawn next to the desktop's.
 

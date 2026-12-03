@@ -1,0 +1,159 @@
+/* tos-wm: the window manager of tos-x (the xorg package's X server in a window of the desktop).
+ *
+ * The desktop window shows the top left of the X screen, as big as the window is, and writes that size to /tmp/.tos-x.size
+ * ("WIDTH HEIGHT"). tos-wm keeps every ordinary window of the program as big as that, at 0,0: a program fills its window (and
+ * follows it when it is resized or made full screen) with no black around it. Dialogs (windows that are transient for another)
+ * keep their size and are centred. Menus and tooltips are override-redirect: not touched.
+ * It also tells the desktop what the program is called: /tmp/.tos-x.title, "Name\nicon key\n" (Firefox's windows are class
+ * "firefox": the title Firefox and the Firefox icon in the title bar and the Dock).
+ *
+ *   gcc tos-wm.c -o tos-wm -lX11
+ */
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/Xatom.h>
+#include <ctype.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <unistd.h>
+
+#define SIZE_FILE "/tmp/.tos-x.size"
+#define TITLE_FILE "/tmp/.tos-x.title"
+#define MAXW 64
+
+static Display *dpy;
+static Window root;
+static int vw = 800, vh = 560;
+static Window top[MAXW];                 /* the windows of the program that fill the screen (not dialogs) */
+static int ntop;
+static Window all[MAXW];                 /* every window we manage, the last one is the newest */
+static int nall;
+
+static int read_size(void)
+{
+    char b[48];
+    int fd = open(SIZE_FILE, O_RDONLY);
+    if (fd < 0) return 0;
+    int n = (int)read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    b[n] = 0;
+    int w = 0, h = 0;
+    if (sscanf(b, "%d %d", &w, &h) != 2 || w < 64 || h < 64 || w > 4096 || h > 4096) return 0;
+    if (w == vw && h == vh) return 0;
+    vw = w; vh = h;
+    return 1;
+}
+
+static int has(Window *l, int n, Window w) { for (int i = 0; i < n; i++) if (l[i] == w) return 1; return 0; }
+static void add(Window *l, int *n, Window w) { if (*n < MAXW && !has(l, *n, w)) l[(*n)++] = w; }
+static void del(Window *l, int *n, Window w)
+{
+    for (int i = 0; i < *n; i++) if (l[i] == w) { memmove(l + i, l + i + 1, (size_t)(*n - i - 1) * sizeof(Window)); (*n)--; return; }
+}
+
+static void fit(Window w)
+{
+    XMoveResizeWindow(dpy, w, 0, 0, (unsigned)vw, (unsigned)vh);
+}
+
+static void centre(Window w)
+{
+    XWindowAttributes a;
+    if (!XGetWindowAttributes(dpy, w, &a)) return;
+    int x = (vw - a.width) / 2, y = (vh - a.height) / 2;
+    XMoveWindow(dpy, w, x < 0 ? 0 : x, y < 0 ? 0 : y);
+}
+
+static void publish(Window w)
+{
+    XClassHint ch = { 0, 0 };
+    if (!XGetClassHint(dpy, w, &ch) || !ch.res_class || !ch.res_class[0]) {
+        if (ch.res_name) XFree(ch.res_name);
+        if (ch.res_class) XFree(ch.res_class);
+        return;
+    }
+    char key[24], name[48];
+    int i = 0;
+    /* (Firefox's class is "firefox-default" with a profile: the name is what comes before the first dash) */
+    for (; ch.res_class[i] && ch.res_class[i] != '-' && i < 23; i++) key[i] = (char)tolower((unsigned char)ch.res_class[i]);
+    key[i] = 0;
+    snprintf(name, sizeof(name), "%s", key);
+    if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 32);
+    char out[96];
+    snprintf(out, sizeof(out), "%s\n%s\n", name, key);
+    int fd = open(TITLE_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd >= 0) { if (write(fd, out, strlen(out)) < 0) { } close(fd); }
+    XFree(ch.res_name); XFree(ch.res_class);
+}
+
+static int transient(Window w)
+{
+    Window t = 0;
+    return XGetTransientForHint(dpy, w, &t) && t;
+}
+
+static void focus(Window w) { XSetInputFocus(dpy, w, RevertToPointerRoot, CurrentTime); }
+
+static void manage(Window w)
+{
+    XSetWindowBorderWidth(dpy, w, 0);
+    add(all, &nall, w);
+    if (transient(w)) centre(w);
+    else { add(top, &ntop, w); fit(w); }
+    XMapRaised(dpy, w);
+    focus(w);
+    publish(w);
+}
+
+static void forget(Window w)
+{
+    del(top, &ntop, w);
+    del(all, &nall, w);
+    if (nall) { focus(all[nall - 1]); publish(all[nall - 1]); }
+}
+
+static int on_error(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
+
+int main(void)
+{
+    dpy = XOpenDisplay(0);
+    if (!dpy) { fprintf(stderr, "tos-wm: no X display\n"); return 1; }
+    root = DefaultRootWindow(dpy);
+    XSetErrorHandler(on_error);
+    read_size();
+    XSelectInput(dpy, root, SubstructureRedirectMask | SubstructureNotifyMask);
+    XSync(dpy, False);
+    int fd = ConnectionNumber(dpy);
+    for (;;) {
+        while (XPending(dpy)) {
+            XEvent e;
+            XNextEvent(dpy, &e);
+            switch (e.type) {
+            case MapRequest: manage(e.xmaprequest.window); break;
+            case ConfigureRequest: {
+                XConfigureRequestEvent *r = &e.xconfigurerequest;
+                if (has(top, ntop, r->window)) { fit(r->window); break; }        /* the program may not pick its window's size: ours */
+                XWindowChanges c;
+                c.x = r->x; c.y = r->y; c.width = r->width; c.height = r->height; c.border_width = r->border_width;
+                c.sibling = r->above; c.stack_mode = r->detail;
+                XConfigureWindow(dpy, r->window, (unsigned)r->value_mask, &c);
+                break;
+            }
+            case UnmapNotify: if (e.xunmap.event == root) forget(e.xunmap.window); break;
+            case DestroyNotify: if (e.xdestroywindow.event == root) forget(e.xdestroywindow.window); break;
+            default: break;
+            }
+        }
+        fd_set rd;
+        FD_ZERO(&rd);
+        FD_SET(fd, &rd);
+        struct timeval tv = { 0, 250000 };
+        select(fd + 1, &rd, 0, 0, &tv);
+        if (read_size()) for (int i = 0; i < ntop; i++) fit(top[i]);
+        XFlush(dpy);
+    }
+}

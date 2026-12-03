@@ -567,4 +567,9 @@ int uihost_store_start(int op, const char *name)
     return tpkg_gui_start(op, name);
 }
 
-void uihost_store_launch(const char *command) { wm_open_terminal(command); }
+void uihost_store_launch(const char *command)
+{
+    /* an app with a window of its own starts in a Terminal nobody needs to see; a command-line app is the Terminal */
+    if (!strcmp(command, "firefox") || !strcmp(command, "winecfg")) wm_open_terminal_hidden(command);
+    else wm_open_terminal(command);
+}
