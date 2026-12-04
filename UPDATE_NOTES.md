@@ -1,18 +1,18 @@
-# Firefox in the Dock, in a window that fits
-
-## firefox | New
-- Firefox has its own name and icon: the window's title is Firefox (not "Linux program"), the title bar and the Dock show the Firefox logo, and once it is installed its icon waits in the Dock: click it to start. From the App Store, **Open** starts it without a Terminal window in the way.
-- Firefox (and every X program) fills its window: no black at the sides, and the window can be resized or made full screen. The X screen is 1024x768 now; a bigger window shows it scaled up.
+# Sound, and Firefox stays open
 
 ## terminal | New
-- tos-wm, a small window manager that `tos-x` starts (in the xorg package, 1.19.7-4): it keeps the program's windows as big as the desktop window, centres dialogs, and tells the desktop the program's name and icon.
+- Sound for programs: `/dev/dsp` plays 16-bit stereo 48000 Hz through an AC97 sound card (QEMU `-device AC97`, VirtualBox's default). The `alsa-lib` package (1.2.12-2) has a plugin that makes ALSA's default device play through it, so programs that use libasound have sound. Sound cards other than AC97 (Intel HDA, most PCs) have no driver yet.
+- Firefox's own sound follows with its next build (cubeb, Mozilla's audio library, refuses ALSA because of a bug that the Firefox build now patches).
+
+## firefox | Fixed
+- Firefox no longer closes itself after a few pages: every shared memory a program made (Firefox makes thousands) stayed in the kernel for good; they are given back now when nobody has them open or mapped any more. mozilla.org, Wikipedia and a search engine open one after the other.
+- Firefox's icon in the Dock and the store is the one of its own build.
+
+## appstore | Fixed
+- Every app of the store has an icon of its own (Wine, GCC, Python, Node.js, Git and Vim); apps.artfical.com has them too, and its screenshots are the new ones.
 
 ## terminal | Fixed
-- GTK 3 programs show their arrows, check marks and the file chooser's pictures: the new `gtk-data` package has the icon theme and the MIME database (`gtk3` brings it).
-- Firefox no longer closes its tabs: a program that reads two messages at once now gets the files that came with both (Firefox sends a descriptor along with its messages).
-- Open files: tOS allowed 128 at a time in all, now 768 (Firefox keeps hundreds, every shared memory is one).
-- `libffi`, `pcre2` and `expat` no longer pull in GCC: installing Firefox is 47 MB smaller.
+- Programs can map many more shared files at once (the table held 96).
 
 ## terminal | Developers
-- Documentation: Windowed programs (X11) and GTK programs say how the window, tos-wm and the icons work.
-- `tools/tos-wm.c` is the window manager; the Linux window (`/dev/fb0`) writes its size to `/tmp/.tos-x.size` and reads the title from `/tmp/.tos-x.title`.
+- Documentation: Sound for programs. `tools/alsa-tos/pcm_tos.c` is the ALSA plugin.

@@ -9,6 +9,8 @@
 
 #include "paging.h"
 #include "ich.h"
+#include "scheduler.h"
+#include "debugmon.h"
 #include "pci.h"
 #include "io.h"
 #include "string.h"
@@ -272,4 +274,76 @@ int ich_audio_submit(ich_dev_t *dev, const uint8_t *pcm8, uint32_t n8)
 
     dev->next_lvi = (lvi + 1) % ICH_BDL_ENTRIES;
     return 0;
+}
+
+/* ── A stream: 16-bit stereo 48000 Hz frames, as many as the program has ───────
+ * The ring is cut into chunks of 1536 frames (32 ms); at most three are queued (so a buffer is never written while the
+ * hardware reads it: there are four). When the hardware has played everything (halted) the next write starts it again
+ * from entry 0. A BDL entry counts 16-bit samples, two to a frame. */
+#define ICH_STREAM_CHUNK  1536
+#define ICH_STREAM_QUEUE  3
+
+/* The pace is kept by the clock, not by the hardware's position (a virtual sound card runs through its buffers much faster than they play): frames
+ * sent so far against the time since the stream's beginning; when the sound has caught up with what was sent, the stream begins again from now. */
+static uint64_t s_base_ms, s_sent;
+
+static uint64_t stream_played(void)
+{
+    uint64_t now = debugmon_uptime_ms64();
+    uint64_t played = (now - s_base_ms) * 48u;
+    if (played > s_sent) { s_base_ms = now; s_sent = 0; played = 0; }       /* all of it has been played: begin again */
+    return played;
+}
+
+static void stream_restart(ich_dev_t *dev)
+{
+    bm8w(dev->nabmbar, ICH_PCO_CR, 0);
+    bm8w(dev->nabmbar, ICH_PCO_CR, ICH_CR_RR);
+    delay_us(2000);
+    bm8w(dev->nabmbar, ICH_PCO_CR, 0);
+    bm16w(dev->nabmbar, ICH_PCO_SR, 0x1C);
+    bm32w(dev->nabmbar, ICH_PCO_BDBAR, (uint32_t)V2P(dev->bdl));
+    dev->next_lvi = 0;
+    dev->sfill = 0;
+    dev->streaming = 1;
+    s_base_ms = debugmon_uptime_ms64(); s_sent = 0;
+}
+
+
+static void stream_submit(ich_dev_t *dev)
+{
+    int e = dev->next_lvi;
+    int16_t *buf = dev->pcm_buf[e % ICH_BUF_SLOTS];
+    if (dev->sfill < ICH_STREAM_CHUNK) memset(buf + dev->sfill * 2, 0, (ICH_STREAM_CHUNK - dev->sfill) * 4);
+    dev->bdl[e].addr = (uint32_t)V2P(buf);
+    dev->bdl[e].samples = (uint16_t)(ICH_STREAM_CHUNK * 2);
+    dev->bdl[e].flags = ICH_BDL_BUP;
+    bm8w(dev->nabmbar, ICH_PCO_LVI, (uint8_t)e);
+    bm16w(dev->nabmbar, ICH_PCO_SR, 0x1C);
+    bm8w(dev->nabmbar, ICH_PCO_CR, ICH_CR_RPBM);
+    dev->next_lvi = (e + 1) % ICH_BDL_ENTRIES;
+    dev->sfill = 0;
+    s_sent += ICH_STREAM_CHUNK;
+}
+
+int ich_stream_write(ich_dev_t *dev, const int16_t *src, uint32_t n)
+{
+    if (!dev->present) return -1;
+    if (!dev->streaming) stream_restart(dev);
+    while (n) {
+        if (dev->sfill == 0) {                           /* a new chunk: wait until the sound is near enough to what was sent */
+            while (s_sent - stream_played() >= (uint64_t)ICH_STREAM_QUEUE * ICH_STREAM_CHUNK) task_sleep(2);
+        }
+        uint32_t take = ICH_STREAM_CHUNK - dev->sfill;
+        if (take > n) take = n;
+        memcpy(dev->pcm_buf[dev->next_lvi % ICH_BUF_SLOTS] + dev->sfill * 2, src, (size_t)take * 4);
+        dev->sfill += take; src += take * 2; n -= take;
+        if (dev->sfill == ICH_STREAM_CHUNK) stream_submit(dev);
+    }
+    return 0;
+}
+
+void ich_stream_flush(ich_dev_t *dev)
+{
+    if (dev->present && dev->streaming && dev->sfill) stream_submit(dev);
 }

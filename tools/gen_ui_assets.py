@@ -241,6 +241,12 @@ APPS = [  # name, glyph, top colour, bottom colour
     ('launcher',   'layout-grid',     (255, 150, 90), (180, 80, 230)),
     ('appstore',   'download',        (110, 200, 255),(30, 100, 240)),
     ('firefox',    'globe',           (255, 170, 60), (150, 50, 200)),
+    ('wine',       'monitor',         (170, 60, 90),  (100, 20, 60)),
+    ('gcc',        'cpu',             (110, 140, 190),(40, 60, 120)),
+    ('python',     'turtle',          (90, 160, 230), (40, 90, 170)),
+    ('nodejs',     'hexagon',         (130, 200, 90), (50, 130, 60)),
+    ('git',        'layers',          (255, 130, 90), (210, 60, 40)),
+    ('vim',        'pencil',          (110, 190, 100),(30, 120, 60)),
     ('gpio',       'cpu',             (120, 224, 130),(20, 140, 70)),
     ('trash',      'trash-2',         (200, 205, 215),(130, 136, 150)),
     ('trash_full', 'trash-2',         (200, 205, 215),(130, 136, 150)),
@@ -318,6 +324,13 @@ def tfire_icon(size):
     im.putalpha(squircle_mask(size))
     return im
 add_image('icon48_tfire', tfire_icon(48))
+# the Firefox build's own icon (third_party/firefox-icon, Mozilla's, MPL-2.0) in place of the drawn one
+_ff = os.path.join(HERE, '..', 'third_party', 'firefox-icon', 'default128.png')
+if os.path.exists(_ff):
+    _im = Image.open(_ff).convert('RGBA')
+    images[:] = [i for i in images if i[0] not in ('icon48_firefox', 'icon20_firefox')]
+    add_image('icon48_firefox', _im.resize((48, 48), Image.LANCZOS))
+    add_image('icon20_firefox', _im.resize((20, 20), Image.LANCZOS))
 add_image('icon20_tfire', tfire_icon(20))
 
 # Finder-style document icons: a blue folder, and a page with a folded corner and a coloured tag

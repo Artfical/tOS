@@ -408,12 +408,19 @@ static const char *fd_path(proc_t *p, int fd)
 /* ---- MAP_SHARED: pages that stay shared between a program and its children, and between programs that map the same file.
  * A file's shared pages are kept in a segment (by the file's name) that outlives the mappings until the file is removed;
  * they start as the file's bytes, and what is written into them is not written back to the file. ---- */
-#define SHSEGS 96
+#define SHSEGS 1024                      /* (Firefox keeps hundreds of shared memories: each a memfd) */
 typedef struct { int used, orphan; char path[VFS_NAME_LEN]; uint32_t npages; uint32_t *pg; } shseg_t;   /* orphan: the file was unlinked, the mappings (and a descriptor) still name it */
-static shseg_t shsegs[SHSEGS];
+extern int lx_path_in_use(const char *path);          /* syscall.c */
+static shseg_t *shsegs;                                   /* the table is made when the first is needed: it is big, and most runs never map a file shared */
+static int shsegs_ready(void)
+{
+    if (!shsegs) { shsegs = malloc(sizeof(shseg_t) * SHSEGS); if (shsegs) memset(shsegs, 0, sizeof(shseg_t) * SHSEGS); }
+    return shsegs != 0;
+}
 
 static shseg_t *shseg_find(const char *path)
 {
+    if (!shsegs) return 0;
     for (int i = 0; i < SHSEGS; i++) if (shsegs[i].used && !strcmp(shsegs[i].path, path)) return &shsegs[i];
     return 0;
 }
@@ -451,6 +458,20 @@ static void shseg_free(shseg_t *s)
     memset(s, 0, sizeof(*s));
 }
 
+/* segments nobody has any more: a memfd (or a file that was unlinked) whose pages no program maps and whose file no program has open. Firefox makes
+ * and drops thousands of them; without this they filled the table (and the memory) and its next shared memory failed. */
+static void shseg_gc(void)
+{
+    for (int i = 0; shsegs && i < SHSEGS; i++) {
+        shseg_t *g = &shsegs[i];
+        if (!g->used || !(g->orphan || !strncmp(g->path, "/tmp/.memfd/", 12))) continue;
+        int mapped = 0;
+        for (uint32_t k = 0; k < g->npages && !mapped; k++) if (g->pg[k] && page_is_shared(g->pg[k])) mapped = 1;
+        if (mapped || lx_path_in_use(g->path)) continue;
+        shseg_free(g);
+    }
+}
+
 /* the file is unlinked: its name is gone but what is mapped through it stays, and so does the segment, because a program that has the
  * file open (Wine's server passes such descriptors to its clients, and they map the same pages) is mapped to the same pages by its
  * path. It ends when a new file is made under the name (map_shared). */
@@ -473,7 +494,9 @@ static int map_shared(proc_t *p, const char *path, uint64_t off, uint64_t start,
     if (path) {
         seg = shseg_find(path);
         if (seg && seg->orphan && fsbridge_exists(path)) { shseg_free(seg); seg = 0; }          /* a new file has the name now */
-        if (!seg) for (int i = 0; i < SHSEGS; i++) if (!shsegs[i].used) { seg = &shsegs[i]; seg->used = 1; strncpy(seg->path, path, VFS_NAME_LEN - 1); seg->path[VFS_NAME_LEN - 1] = 0; break; }
+        { static uint32_t made; if (shsegs && (++made & 31) == 0) shseg_gc(); }
+        if (!seg && shsegs_ready()) for (int pass = 0; pass < 2 && !seg; pass++) { if (pass) shseg_gc(); for (int i = 0; i < SHSEGS; i++) if (!shsegs[i].used) { seg = &shsegs[i]; seg->used = 1; strncpy(seg->path, path, VFS_NAME_LEN - 1); seg->path[VFS_NAME_LEN - 1] = 0; break; }
+            }
         if (!seg) return -1;
     }
     for (uint64_t va = start; va < start + size; va += PAGE_SIZE) {

@@ -448,6 +448,18 @@ static int scm_ready;
 static struct { int used, key, hslot; uint32_t grp; } scm_q[SCM_QMAX];   /* grp: the sendmsg it came with */
 static uint32_t scm_group;
 
+/* is `path` open by a program (or on its way to one in a message)? A shared memory file (a memfd) that nobody has open or mapped is gone: linux64.c collects it */
+int lx_path_in_use(const char *path)
+{
+    for (int i = 0; i < PROC_MAX; i++) {
+        proc_t *q = proc_table_at(i);
+        if (!q || !q->used) continue;
+        for (int k = 0; k < PROC_MAX_FDS; k++) if (q->fd[k] != -1 && !strcmp(q->fdpath[k], path)) return 1;
+    }
+    if (scm_ready) for (int k = 0; k < PROC_MAX_FDS; k++) if (scm_holder.fd[k] != -1 && !strcmp(scm_holder.fdpath[k], path)) return 1;
+    return 0;
+}
+
 int scm_send_fds(int sock_fd, const int *fds, int n)
 {
     proc_t *p = proc_current();
@@ -1146,8 +1158,44 @@ static int lx_devkind(proc_t *p, int fd)
     if (!strcmp(path, "/dev/dri/card0")) return 5;
     if (!strcmp(path, "/dev/input/event0")) return 2;
     if (!strcmp(path, "/dev/input/event1")) return 4;
+    if (!strcmp(path, "/dev/dsp")) return 6;
     if (!strcmp(path, "/dev/tty0") || !strcmp(path, "/dev/tty1") || !strcmp(path, "/dev/console")) return 3;
     return 0;
+}
+
+/* /dev/dsp (OSS): the ioctls a program asks to set the format up; the answer is always 16-bit (S16_LE) stereo 48000 Hz */
+static int dsp_ioctl(uint32_t req, uint64_t arg)
+{
+    int one = 1;
+    switch (req) {
+    case 0x5000: case 0x5001: case 0x5008: audio_stream_flush(); return 0;                       /* RESET, SYNC, POST */
+    case 0x5002: case 0x5003: case 0x5004: case 0x5005: case 0x5006: case 0x5007: case 0x500A: case 0x500E: case 0x500F:
+    case 0xC0045002u: case 0xC0045003u: case 0xC0045004u: case 0xC0045005u: case 0xC0045006u: case 0xC004500Au: case 0x8004500Bu: case 0x8004500Fu: case 0x800C500Cu: {
+        if (!user_wr_ok(arg, 4)) return -EFAULT;
+        int v = 0;
+        switch (req) {
+        case 0xC0045002u: v = 48000; break;                       /* SPEED */
+        case 0xC0045003u: v = 1; break;                           /* STEREO */
+        case 0xC0045004u: v = 6144; break;                        /* GETBLKSIZE */
+        case 0xC0045005u: v = 0x10; break;                        /* SETFMT: AFMT_S16_LE */
+        case 0xC0045006u: v = 2; break;                           /* CHANNELS */
+        case 0x8004500Bu: v = 0x10; break;                        /* GETFMTS */
+        default: break;
+        }
+        if (req == 0x800C500Cu) {                                 /* GETOSPACE: fragments, fragment size, in all, bytes */
+            if (!user_wr_ok(arg, 16)) return -EFAULT;
+            int32_t b[4] = { 4, 6144, 4, 24576 };
+            memcpy((void *)(uintptr_t)arg, b, 16);
+            return 0;
+        }
+        if (req == 0xC004500Au) return 0;
+        if (req != 0x5002 && req != 0x5003 && req != 0x5004 && req != 0x5005 && req != 0x5006 && req != 0x5007 && req != 0x500E && req != 0x500F)
+            memcpy((void *)(uintptr_t)arg, &v, 4);
+        (void)one;
+        return 0;
+    }
+    }
+    return -ENOTTY;
 }
 
 static uint32_t fd_ready(proc_t *p, int fd)
@@ -1337,7 +1385,11 @@ static uint32_t linux_ioctl(int fd, uint32_t req, uint64_t arg)
     }
     {
         int dk = lx_devkind(p, fd);
-        if (dk) {                                /* /dev/fb0, /dev/input/event0 */
+        if (dk == 6) {                           /* /dev/dsp: OSS ioctls. Only 16-bit stereo 48000 Hz is played: that is what they all say. */
+            int r = dsp_ioctl(req, arg);
+            if (r != 1) return (uint32_t)r;
+        }
+        else if (dk) {                           /* /dev/fb0, /dev/input/event0 */
             int r = dk == 1 ? fbwin_ioctl_fb(req, arg, user_wr_ok) : dk == 2 || dk == 4 ? fbwin_ioctl_ev(dk == 4, req, arg, user_wr_ok) : dk == 5 ? fbwin_ioctl_drm(req, arg, user_wr_ok) : fbwin_ioctl_vt(req, arg, user_wr_ok);
             if (r != 1) return (uint32_t)r;
         }
@@ -2051,6 +2103,11 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
         strcpy(p->fdpath[dslot], path);
         p->fd_dir_offset[dslot] = 0;
         return (uint32_t)dslot + 3u;
+    }
+
+    if (!strcmp(path, "/dev/dsp")) {                             /* sound: only where there is an AC97 card */
+        if (!audio_available()) audio_init();
+        if (!audio_stream_available()) return (uint32_t)-ENODEV;
     }
 
     /* /dev/fb0 and /dev/input/event0: a window of the desktop that the program draws in and gets input from */
@@ -2768,6 +2825,12 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
                 int ps;
                 int pn = pty_of(p, fd, &ps);
                 if (pn >= 0) return (uint32_t)pty_write(pn, ps, (const uint8_t *)buf, (uint32_t)count, (p->fd_open_flags[fd - 3] & 0x800u) != 0);
+            }
+            if (lx_devkind(p, fd) == 6) {                /* /dev/dsp: frames of sound, taken at the speed they are played */
+                if (!user_range_ok(b, (uint32_t)count)) return (uint32_t)-EFAULT;
+                linux64_prefault(b, (uint64_t)count, 0);
+                if (audio_stream_write((const int16_t *)(uintptr_t)b, (uint32_t)count / 4u) != 0) return (uint32_t)-EIO;
+                return (uint32_t)count;
             }
             if (proc_pipe_endpoint(p, fd, 0) >= 0) {
                 for (;;) {

@@ -131,3 +131,16 @@ int audio_submit(const uint8_t *pcm, uint32_t len)
     }
     return -1;
 }
+
+int audio_stream_write(const int16_t *frames, uint32_t n)
+{
+    if (g_backend != BACKEND_ICH) return -1;
+    return ich_stream_write(&g_ich, frames, n);
+}
+
+void audio_stream_flush(void)
+{
+    if (g_backend == BACKEND_ICH) ich_stream_flush(&g_ich);
+}
+
+int audio_stream_available(void) { return g_backend == BACKEND_ICH; }

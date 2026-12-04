@@ -90,6 +90,8 @@ typedef struct {
     ich_bdl_entry_t bdl[ICH_BDL_ENTRIES] __attribute__((aligned(8)));
     int16_t  pcm_buf[ICH_BUF_SLOTS][ICH_BUF_SAMPLES * 2]; /* L,R interleaved */
     int      next_lvi;  /* next BDL entry index to fill (advances mod 32) */
+    int      streaming; /* ich_stream_write has the DMA going */
+    uint32_t sfill;     /* frames waiting in the buffer being filled (not submitted yet) */
 } ich_dev_t;
 
 int  ich_audio_init(ich_dev_t *dev);
@@ -97,6 +99,9 @@ void ich_audio_set_volume(ich_dev_t *dev, uint8_t vol_0_100);
 int  ich_audio_submit(ich_dev_t *dev, const uint8_t *pcm8_mono22, uint32_t n);
 int  ich_audio_busy(ich_dev_t *dev);
 void ich_audio_stop(ich_dev_t *dev);
+/* A stream of 16-bit stereo 48000 Hz frames (what a program playing sound gives, /dev/dsp): waits for room, returns 0 when all went in. flush pads what is waiting with silence and sends it. */
+int  ich_stream_write(ich_dev_t *dev, const int16_t *frames, uint32_t n);
+void ich_stream_flush(ich_dev_t *dev);
 
 /* Returns 1 and fills vendor_id/device_id with the first class 04:01
  * PCI audio device found that wasn't a recognized Intel AC97 ID (e.g.

@@ -156,6 +156,10 @@
           "label": "DRM and KMS"
         },
         {
+          "slug": "dev-sound",
+          "label": "Sound"
+        },
+        {
           "slug": "dev-wine",
           "label": "Wine (Windows programs)"
         },

@@ -22,9 +22,15 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 CODES = json.load(open(os.path.join(UI, 'lucide-codes.json')))
 GLYPH = {  # icon key -> (lucide glyph, top colour, bottom colour), as in tools/gen_ui_assets.py
-    'firefox': ('globe', (255, 170, 60), (150, 50, 200)),
     'appstore': ('download', (110, 200, 255), (30, 100, 240)),
+    'wine': ('monitor', (170, 60, 90), (100, 20, 60)),
+    'gcc': ('cpu', (110, 140, 190), (40, 60, 120)),
+    'python': ('turtle', (90, 160, 230), (40, 90, 170)),
+    'nodejs': ('hexagon', (130, 200, 90), (50, 130, 60)),
+    'git': ('layers', (255, 130, 90), (210, 60, 40)),
+    'vim': ('pencil', (110, 190, 100), (30, 120, 60)),
 }
+OWN = {'firefox': os.path.join(HERE, '..', 'third_party', 'firefox-icon', 'default128.png')}   # an app's own picture
 
 
 def squircle(size):
@@ -53,6 +59,8 @@ def drawn_icon(size, glyph, c1, c2):
 
 
 def icon(key, size=128):
+    if key in OWN and os.path.exists(OWN[key]):
+        return Image.open(OWN[key]).convert('RGBA').resize((size, size), Image.LANCZOS)
     svg = os.path.join(WHITESUR, key + '.svg')
     if os.path.exists(svg):
         png = subprocess.run(['rsvg-convert', '-w', str(size * 2), '-h', str(size * 2), svg], capture_output=True, check=True).stdout

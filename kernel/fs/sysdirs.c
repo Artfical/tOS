@@ -163,6 +163,8 @@ void sysdirs_setup(int have_disk)
     vfs_chmod("/dev/dri/card0", 0666);
     if (!vfs_exists("/dev/input/event0")) fsbridge_create("/dev/input/event0");
     if (!vfs_exists("/dev/input/event1")) fsbridge_create("/dev/input/event1");
+    if (!vfs_exists("/dev/dsp")) fsbridge_create("/dev/dsp");                            /* sound: 16-bit stereo 48000 Hz frames (OSS style), played by the AC97 card */
+    vfs_chmod("/dev/dsp", 0666);
     { static const char *const vts[] = { "/dev/tty0", "/dev/tty1", "/dev/console", 0 }; for (int i = 0; vts[i]; i++) { if (!vfs_exists(vts[i])) fsbridge_create(vts[i]); vfs_chmod(vts[i], 0666); } }   /* an X server asks for a virtual terminal */
     vfs_chmod("/dev/fb0", 0666); vfs_chmod("/dev/input/event0", 0666); vfs_chmod("/dev/input/event1", 0666);         /* anyone may open them */                       /* POSIX semaphores and shared memory (multiprocessing) live here */
     vfs_chown("/programs", 0, 0);
