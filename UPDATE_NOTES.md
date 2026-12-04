@@ -10,7 +10,7 @@
 ## terminal | Fixed
 - GTK 3 programs show their arrows, check marks and the file chooser's pictures: the new `gtk-data` package has the icon theme and the MIME database (`gtk3` brings it).
 - Firefox no longer closes its tabs: a program that reads two messages at once now gets the files that came with both (Firefox sends a descriptor along with its messages).
-- Open files: tOS allowed 128 at a time in all, now 896 (Firefox keeps hundreds, every shared memory is one).
+- Open files: tOS allowed 128 at a time in all, now 768 (Firefox keeps hundreds, every shared memory is one).
 - `libffi`, `pcre2` and `expat` no longer pull in GCC: installing Firefox is 47 MB smaller.
 
 ## terminal | Developers
