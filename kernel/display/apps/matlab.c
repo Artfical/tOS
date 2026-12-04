@@ -3,6 +3,7 @@
 #include "../ds.h"
 #include "../ds_glass.h"
 #include "string.h"
+#include "memory.h"
 
 /* Material Lab: the glass material in four looks and the press feedback of a button in four ways, side by side, over a
  * backdrop with things to bend, and the switches that change the system's look (mode, accent, Reduce Transparency, Increase
@@ -25,6 +26,10 @@ typedef struct {
     int light_deg;
     uint32_t last_ms;
     int ms_last, ms_max, ms_sum, ms_n;
+    int period;                     /* ms between the last two draws: what the desktop really manages */
+    uint32_t last_draw;
+    int capture, vstep, vacc, vt;   /* capture mode: the clock moves only when asked, 1/60 s a step, so a slow machine still records every frame */
+    uint32_t *bg; int bgw, bgh;     /* the backdrop, drawn once */
 } lab_t;
 
 static const char *const look_name[PANELS] = { "Frosted", "Regular", "Clear", "Tinted" };
@@ -95,7 +100,15 @@ static void lab_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
 {
     lab_t *L = a->st;
     uint32_t t0 = uihost_ms();
-    backdrop(s, x, y, w, h);
+    L->period = L->last_draw ? (int)(t0 - L->last_draw) : 0;
+    L->last_draw = t0;
+    if (!L->bg || L->bgw != w || L->bgh != h) {          /* the backdrop is drawn once into a picture and copied: its thick lines and big type are slow */
+        free(L->bg);
+        L->bg = malloc((size_t)w * h * 4); L->bgw = w; L->bgh = h;
+        if (L->bg) { gfx_surface_t bs; gfx_surface_init(&bs, L->bg, w, h); backdrop(&bs, 0, 0, w, h); }
+    }
+    if (L->bg) { for (int j = 0; j < h; j++) memcpy(s->px + (size_t)(y + j) * s->w + x, L->bg + (size_t)j * w, (size_t)w * 4); }
+    else backdrop(s, x, y, w, h);
 
     for (int i = 0; i < PANELS; i++) {
         int px = x + PAD + i * (PANEL_W + 14), py = y + PANEL_Y;
@@ -104,12 +117,16 @@ static void lab_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
         ds_glass_shape_t sh = ds_glass_rect(px, py, PANEL_W, PANEL_H, ds_radius(DS_R_WINDOW, PANEL_W, PANEL_H));
         ds_glass_draw(s, &sh, &g);
         int ip = DS_SP(4);
-        gfx_text(s, &ui_font_medium, px + ip, py + ip, look_name[i], ds_color(DS_C_LABEL), 255);
-        gfx_text(s, &ui_font_small, px + ip, py + ip + 24, look_note[i], ds_color(DS_C_LABEL2), ds_color_alpha(DS_C_LABEL2));
-        gfx_text(s, &ui_font_regular, px + ip, py + ip + 56, "Sample 1,284", ds_color(DS_C_LABEL), 255);
+        /* clear glass hardly tints, so its label is light on a dark backdrop and dark on a light one; the other looks use the token */
+        int flip = i == DS_GLASS_CLEAR && ds_glass_last_luminance() < 140;
+        uint32_t lab = flip ? 0xFFFFFF : ds_color(DS_C_LABEL), lab2 = flip ? 0xE6E6EE : ds_color(DS_C_LABEL2);
+        int lab2a = flip ? 210 : ds_color_alpha(DS_C_LABEL2);
+        gfx_text(s, &ui_font_medium, px + ip, py + ip, look_name[i], lab, 255);
+        gfx_text(s, &ui_font_small, px + ip, py + ip + 24, look_note[i], lab2, lab2a);
+        gfx_text(s, &ui_font_regular, px + ip, py + ip + 56, "Sample 1,284", lab, 255);
         int pill_w = PANEL_W - 2 * ip, pill_h = 28;
-        gfx_rrect(s, px + ip, py + PANEL_H - ip - pill_h, pill_w, pill_h, ds_radius(DS_R_CAPSULE, pill_w, pill_h), ds_color(DS_C_FILL2), ds_color_alpha(DS_C_FILL2));
-        gfx_text_center(s, &ui_font_small, px + ip, py + PANEL_H - ip - pill_h + 7, pill_w, "Label", ds_color(DS_C_LABEL), 255);
+        gfx_rrect(s, px + ip, py + PANEL_H - ip - pill_h, pill_w, pill_h, ds_radius(DS_R_CAPSULE, pill_w, pill_h), flip ? 0xFFFFFF : ds_color(DS_C_FILL2), flip ? 50 : ds_color_alpha(DS_C_FILL2));
+        gfx_text_center(s, &ui_font_small, px + ip, py + PANEL_H - ip - pill_h + 7, pill_w, "Label", lab, 255);
     }
 
     /* glass morphing: two drops that join and split */
@@ -158,8 +175,12 @@ static void lab_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
     L->ms_sum += (int)dt; L->ms_n++;
     if (L->ms_n > 60) { L->ms_sum = (int)dt; L->ms_n = 1; L->ms_max = (int)dt; }
     char buf[64] = "draw ";
-    ui_num(buf + 5, L->ms_last); strcat(buf, " ms (avg "); ui_num(buf + strlen(buf), L->ms_sum / L->ms_n); strcat(buf, ", max "); ui_num(buf + strlen(buf), L->ms_max); strcat(buf, ")");
-    gfx_text(s, &ui_font_small, x + w - 230, y + 12, buf, 0xFFFFFF, 255);
+    ui_num(buf + 5, L->ms_last); strcat(buf, " ms (avg "); ui_num(buf + strlen(buf), L->ms_sum / L->ms_n); strcat(buf, ", max "); ui_num(buf + strlen(buf), L->ms_max); strcat(buf, ") every "); ui_num(buf + strlen(buf), L->period); strcat(buf, " ms");
+    gfx_text(s, &ui_font_small, x + w - 330, y + 12, buf, 0xFFFFFF, 255);
+    if (L->capture) {                                                       /* capture mode: say what time the picture is */
+        char vt[40] = "t = "; ui_num(vt + 4, L->vt); strcat(vt, " ms (virtual, 60 fps steps)");
+        gfx_text(s, &ui_font_small, x + w - 330, y + 30, vt, 0xFFFFFF, 255);
+    }
 }
 
 static void press_set(lab_t *L, int i, int down)
@@ -174,7 +195,6 @@ static void press_set(lab_t *L, int i, int down)
         else if (i == 2) { tx = 67600; ty = 62300; }    /* 1.03 x 0.95: the volume stays */
     }
     ds_anim_to(&b->sx, tx); ds_anim_to(&b->sy, ty);
-    b->dim = down ? DS_Q : 0;
 }
 
 static void lab_press(uiapp_t *a, int x, int y, int button)
@@ -215,7 +235,8 @@ static int lab_tick(uiapp_t *a)
     uint32_t now = uihost_ms();
     int dt = L->last_ms ? (int)(now - L->last_ms) : 16;
     L->last_ms = now;
-    if (dt > 64) dt = 64;
+    if (L->capture) { dt = L->vstep; L->vstep = 0; if (!dt) return 0; L->vt += dt; }
+    if (dt > 250) dt = 250;                              /* the clock decides how far an animation has got: a slow frame skips ahead, it does not slow the motion */
     int busy = 0;
     for (int i = 0; i < PRESSES; i++) {
         pressbtn_t *b = &L->pb[i];
@@ -223,15 +244,13 @@ static int lab_tick(uiapp_t *a)
         if (ds_prefs.reduce_motion) { ds_anim_set(&b->sx, b->sx.target); ds_anim_set(&b->sy, b->sy.target); }
         else { ds_anim_step(&b->sx, c, dt); ds_anim_step(&b->sy, c, dt); }
         if (!ds_anim_done(&b->sx) || !ds_anim_done(&b->sy)) busy = 1;
-        if (i == 3) {                                           /* timed: 90 ms in, 60 ms out */
+        {                                                       /* the dim: timed, 90 ms in and 60 ms out (the inset variant shapes it with ease-out) */
             int target = b->down ? DS_Q : 0;
             int step = dt * DS_Q / (b->down ? 90 : 60);
             if (b->prog < target) { b->prog += step; if (b->prog > target) b->prog = target; }
             else if (b->prog > target) { b->prog -= step; if (b->prog < target) b->prog = target; }
             if (b->prog != target) busy = 1;
-        } else {                                                /* the dim follows the same spring as the scale */
-            int tgt = b->down ? DS_Q : 0;
-            b->dim += (tgt - b->dim) * (dt > 40 ? 40 : dt) / 60;
+            b->dim = b->prog;
         }
     }
     ds_spring_cfg_t gc = ds_spring_preset(DS_SPRING_SMOOTH);
@@ -239,6 +258,17 @@ static int lab_tick(uiapp_t *a)
     if (!ds_anim_done(&L->gap)) busy = 1;
     return busy;
 }
+
+/* c: capture mode on/off; n: one step of 1/60 s (the steps are 17, 17, 16 ms: 50 ms every three) */
+static void lab_key(uiapp_t *a, int k)
+{
+    lab_t *L = a->st;
+    if (k == 'c') { L->capture ^= 1; L->vstep = 0; L->vt = 0; L->vacc = 0; }
+    else if (k == 'n' && L->capture) { L->vacc += 1000; L->vstep = L->vacc / 60; L->vacc %= 60; }
+    a->dirty = 1;
+}
+
+static void lab_close(uiapp_t *a) { lab_t *L = a->st; free(L->bg); L->bg = 0; }
 
 static void lab_init(uiapp_t *a, const char *arg)
 {
@@ -251,7 +281,7 @@ static void lab_init(uiapp_t *a, const char *arg)
 
 const uiapp_class_t app_matlab = {
     "matlab", "Material Lab", "paint", 960, 520, 1, sizeof(lab_t),
-    lab_init, lab_draw, lab_press, 0, lab_release, 0, 0, lab_tick, 0,
+    lab_init, lab_draw, lab_press, 0, lab_release, lab_key, 0, lab_tick, lab_close,
     0, 0, 0,
     lab_hover,
     0,

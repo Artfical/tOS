@@ -4,19 +4,27 @@
 #include "string.h"
 
 /* ── scratch ────────────────────────────────────────────────────────────────── */
-static uint32_t *buf_a, *buf_b, *buf_t;
+static uint32_t *buf_a, *buf_t;                      /* blur work space */
 static size_t buf_cap;
 
 static int scratch(size_t n)
 {
     if (n <= buf_cap) return 1;
-    free(buf_a); free(buf_b); free(buf_t);
+    free(buf_a); free(buf_t);
     buf_cap = 0;
-    buf_a = malloc(n * 4); buf_b = malloc(n * 4); buf_t = malloc(n * 4);
-    if (!buf_a || !buf_b || !buf_t) { free(buf_a); free(buf_b); free(buf_t); buf_a = buf_b = buf_t = 0; return 0; }
+    buf_a = malloc(n * 4); buf_t = malloc(n * 4);
+    if (!buf_a || !buf_t) { free(buf_a); free(buf_t); buf_a = buf_t = 0; return 0; }
     buf_cap = n;
     return 1;
 }
+
+/* blurred backdrops kept between draws, one per place the glass is drawn */
+#define SLOTS 8
+typedef struct { uint32_t *px; size_t cap; int sx0, sy0, sw, sh, blur, sat, opaque; uint32_t hash; } glass_slot_t;
+static glass_slot_t slots[SLOTS];
+static int slot_next;
+static int last_lum = 128;
+int ds_glass_last_luminance(void) { return last_lum; }
 
 static int imin(int a, int b) { return a < b ? a : b; }
 static int imax(int a, int b) { return a > b ? a : b; }
@@ -173,15 +181,38 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
     if (sw <= 0 || sh <= 0) return;
     if (!scratch((size_t)sw * sh)) return;
 
-    for (int y = 0; y < sh; y++) memcpy(buf_a + (size_t)y * sw, s->px + (size_t)(sy0 + y) * s->w + sx0, (size_t)sw * 4);
-    uint32_t *B = buf_b;
-    if (opaque) {
-        uint32_t c = ds_color(DS_C_SURFACE);
-        for (size_t i = 0; i < (size_t)sw * sh; i++) B[i] = c;
-    } else {
-        blur_h(buf_a, buf_t, sw, sh, blur); blur_v(buf_t, B, sw, sh, blur);
-        blur_h(B, buf_t, sw, sh, blur);     blur_v(buf_t, B, sw, sh, blur);
-        if (p->sat != 256) for (size_t i = 0; i < (size_t)sw * sh; i++) B[i] = saturate(B[i], p->sat);
+    /* The blurred backdrop is kept between draws: when the pixels under the shape are the same as last time (a hash of every third
+     * pixel of every third row) the blur is not done again. Blurring is nearly all of what drawing the glass costs. */
+    uint32_t hash = 2166136261u;
+    for (int y = 0; y < sh; y += 3) {
+        const uint32_t *row = s->px + (size_t)(sy0 + y) * s->w + sx0;
+        for (int x = 0; x < sw; x += 3) hash = (hash ^ row[x]) * 16777619u;
+    }
+    glass_slot_t *sl = 0;
+    for (int i = 0; i < SLOTS; i++)
+        if (slots[i].px && slots[i].sx0 == sx0 && slots[i].sy0 == sy0 && slots[i].sw == sw && slots[i].sh == sh && slots[i].blur == blur &&
+            slots[i].sat == p->sat && slots[i].opaque == opaque) { sl = &slots[i]; break; }
+    if (!sl) { sl = &slots[slot_next]; slot_next = (slot_next + 1) % SLOTS; sl->hash = hash + 1; }
+    if (sl->cap < (size_t)sw * sh) {
+        free(sl->px);
+        sl->px = malloc((size_t)sw * sh * 4);
+        sl->cap = sl->px ? (size_t)sw * sh : 0;
+        if (!sl->px) return;
+        sl->hash = hash + 1;
+    }
+    sl->sx0 = sx0; sl->sy0 = sy0; sl->sw = sw; sl->sh = sh; sl->blur = blur; sl->sat = p->sat; sl->opaque = opaque;
+    uint32_t *B = sl->px;
+    if (sl->hash != hash) {
+        sl->hash = hash;
+        if (opaque) {
+            uint32_t c = ds_color(DS_C_SURFACE);
+            for (size_t i = 0; i < (size_t)sw * sh; i++) B[i] = c;
+        } else {
+            for (int y = 0; y < sh; y++) memcpy(buf_a + (size_t)y * sw, s->px + (size_t)(sy0 + y) * s->w + sx0, (size_t)sw * 4);
+            blur_h(buf_a, buf_t, sw, sh, blur); blur_v(buf_t, B, sw, sh, blur);
+            blur_h(B, buf_t, sw, sh, blur);     blur_v(buf_t, B, sw, sh, blur);
+            if (p->sat != 256) for (size_t i = 0; i < (size_t)sw * sh; i++) B[i] = saturate(B[i], p->sat);
+        }
     }
 
     /* the shadow goes under the glass, after the backdrop was taken (so the blur does not drink it) */
@@ -201,6 +232,7 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
             lsum += ((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) >> 8; cnt++;
         }
     if (cnt) lum = lsum / cnt;
+    last_lum = lum;
     uint32_t tint = p->accent_tint ? ds_color(DS_C_ACCENT) : ds_color(DS_C_GLASS_TINT);
     int ta = opaque ? 0 : ds_color_alpha(DS_C_GLASS_TINT) * p->tint_scale / 256;
     if (p->accent_tint) ta = opaque ? 0 : 118;
@@ -216,8 +248,23 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
     uint32_t bcol = ds_color(DS_C_SEPARATOR);
     int ba = border ? 200 : 0;
 
+    /* deep inside a single shape nothing but the tinted blur shows: no distance field there */
+    int fx0 = 1 << 30, fy0 = 1 << 30, fx1 = -(1 << 30), fy1 = -(1 << 30);
+    if (f.n == 1) {
+        int m2 = imax(band / 16, f.r[0] / 16) + 3;
+        fx0 = shape->rr[0].x + m2; fy0 = shape->rr[0].y + m2; fx1 = shape->rr[0].x + shape->rr[0].w - m2; fy1 = shape->rr[0].y + shape->rr[0].h - m2;
+    }
+    int tr = tint >> 16 & 255, tg = tint >> 8 & 255, tb = tint & 255, tq = ta + (ta >> 7);       /* tint alpha, 0..256 */
+
     for (int py = imax(by0, s->cy0); py < imin(by1, s->cy1); py++) {
         for (int px = imax(bx0, s->cx0); px < imin(bx1, s->cx1); px++) {
+            if (px >= fx0 && px < fx1 && py >= fy0 && py < fy1) {
+                int ix = px - sx0, iy = py - sy0;
+                uint32_t c = B[(size_t)iy * sw + ix];
+                int r = ((c >> 16 & 255) * (256 - tq) + tr * tq) >> 8, g = ((c >> 8 & 255) * (256 - tq) + tg * tq) >> 8, b = ((c & 255) * (256 - tq) + tb * tq) >> 8;
+                s->px[py * s->w + px] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                continue;
+            }
             int qx = px * 16 + 8, qy = py * 16 + 8;
             int d = sdf_at(&f, qx, qy);
             if (d >= 8) continue;
