@@ -117,16 +117,16 @@ static void lab_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
         ds_glass_shape_t sh = ds_glass_rect(px, py, PANEL_W, PANEL_H, ds_radius(DS_R_WINDOW, PANEL_W, PANEL_H));
         ds_glass_draw(s, &sh, &g);
         int ip = DS_SP(4);
-        /* clear glass hardly tints, so its label is light on a dark backdrop and dark on a light one; the other looks use the token */
-        int flip = i == DS_GLASS_CLEAR && ds_glass_last_luminance() < 140;
-        uint32_t lab = flip ? 0xFFFFFF : ds_color(DS_C_LABEL), lab2 = flip ? 0xE6E6EE : ds_color(DS_C_LABEL2);
-        int lab2a = flip ? 210 : ds_color_alpha(DS_C_LABEL2);
-        gfx_text(s, &ui_font_medium, px + ip, py + ip, look_name[i], lab, 255);
-        gfx_text(s, &ui_font_small, px + ip, py + ip + 24, look_note[i], lab2, lab2a);
-        gfx_text(s, &ui_font_regular, px + ip, py + ip + 56, "Sample 1,284", lab, 255);
+        /* clear glass darkens the bright parts of what is under it (dim), so its labels are always light; the other looks use the token */
+        int f1 = i == DS_GLASS_CLEAR && 1;
+        int f2 = i == DS_GLASS_CLEAR && 1;
+        int f3 = i == DS_GLASS_CLEAR && 1;
+        gfx_text(s, &ui_font_medium, px + ip, py + ip, look_name[i], f1 ? 0xFFFFFF : ds_color(DS_C_LABEL), 255);
+        gfx_text(s, &ui_font_small, px + ip, py + ip + 24, look_note[i], f2 ? 0xE6E6EE : ds_color(DS_C_LABEL2), f2 ? 220 : ds_color_alpha(DS_C_LABEL2));
+        gfx_text(s, &ui_font_regular, px + ip, py + ip + 56, "Sample 1,284", f3 ? 0xFFFFFF : ds_color(DS_C_LABEL), 255);
         int pill_w = PANEL_W - 2 * ip, pill_h = 28;
-        gfx_rrect(s, px + ip, py + PANEL_H - ip - pill_h, pill_w, pill_h, ds_radius(DS_R_CAPSULE, pill_w, pill_h), flip ? 0xFFFFFF : ds_color(DS_C_FILL2), flip ? 50 : ds_color_alpha(DS_C_FILL2));
-        gfx_text_center(s, &ui_font_small, px + ip, py + PANEL_H - ip - pill_h + 7, pill_w, "Label", lab, 255);
+        gfx_rrect(s, px + ip, py + PANEL_H - ip - pill_h, pill_w, pill_h, ds_radius(DS_R_CAPSULE, pill_w, pill_h), ds_color(DS_C_FILL2), ds_color_alpha(DS_C_FILL2));
+        gfx_text_center(s, &ui_font_small, px + ip, py + PANEL_H - ip - pill_h + 7, pill_w, "Label", i == DS_GLASS_CLEAR ? 0xFFFFFF : ds_color(DS_C_LABEL), 255);
     }
 
     /* glass morphing: two drops that join and split */

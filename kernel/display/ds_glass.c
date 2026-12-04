@@ -20,11 +20,23 @@ static int scratch(size_t n)
 
 /* blurred backdrops kept between draws, one per place the glass is drawn */
 #define SLOTS 8
-typedef struct { uint32_t *px; size_t cap; int sx0, sy0, sw, sh, blur, sat, opaque; uint32_t hash; } glass_slot_t;
+typedef struct { uint32_t *px; size_t cap; int sx0, sy0, sw, sh, blur, sat, dim, opaque; uint32_t fill, hash; } glass_slot_t;
 static glass_slot_t slots[SLOTS];
 static int slot_next;
 static int last_lum = 128;
 int ds_glass_last_luminance(void) { return last_lum; }
+
+int ds_glass_surface_luminance(const gfx_surface_t *s, int x, int y, int w, int h)
+{
+    int sum = 0, n = 0;
+    for (int j = y; j < y + h; j += 3)
+        for (int i = x; i < x + w; i += 3) {
+            if (i < 0 || j < 0 || i >= s->w || j >= s->h) continue;
+            uint32_t c = s->px[(size_t)j * s->w + i];
+            sum += ((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) >> 8; n++;
+        }
+    return n ? sum / n : 128;
+}
 
 static int imin(int a, int b) { return a < b ? a : b; }
 static int imax(int a, int b) { return a > b ? a : b; }
@@ -139,7 +151,7 @@ static uint32_t sample(const uint32_t *p, int w, int h, int xq, int yq)
 /* ── looks ──────────────────────────────────────────────────────────────────── */
 ds_glass_t ds_glass_look(ds_glass_look_t look)
 {
-    ds_glass_t g = { 18, 300, 0, 0, 0, 256, 60, 70, 0, 0, -35, DS_E_POPOVER };
+    ds_glass_t g = { 18, 300, 0, 0, 0, 256, 60, 70, 0, 0, -35, DS_E_POPOVER, 0 };
     switch (look) {
     case DS_GLASS_FROSTED:                                              /* the plain frosted pane: blur, tint, a faint edge */
         break;
@@ -147,7 +159,7 @@ ds_glass_t ds_glass_look(ds_glass_look_t look)
         g.blur = 14; g.sat = 420; g.lens_px = 12; g.lens_str = 190; g.dispersion = 24; g.tint_scale = 256; g.adapt = 110; g.rim = 210; g.glow = 70;
         break;
     case DS_GLASS_CLEAR:                                                /* clear: hardly blurred, almost no tint, the bend does the work */
-        g.blur = 4; g.sat = 360; g.lens_px = 16; g.lens_str = 256; g.dispersion = 40; g.tint_scale = 70; g.adapt = 40; g.rim = 230; g.glow = 90;
+        g.blur = 4; g.sat = 360; g.lens_px = 16; g.lens_str = 256; g.dispersion = 40; g.tint_scale = 70; g.adapt = 40; g.rim = 230; g.glow = 90; g.dim = 150;
         break;
     case DS_GLASS_TINTED:                                               /* tinted: liquid, with the accent in it */
         g.blur = 14; g.sat = 420; g.lens_px = 12; g.lens_str = 190; g.dispersion = 24; g.tint_scale = 256; g.adapt = 40; g.rim = 210; g.glow = 70; g.accent_tint = 1;
@@ -191,7 +203,7 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
     glass_slot_t *sl = 0;
     for (int i = 0; i < SLOTS; i++)
         if (slots[i].px && slots[i].sx0 == sx0 && slots[i].sy0 == sy0 && slots[i].sw == sw && slots[i].sh == sh && slots[i].blur == blur &&
-            slots[i].sat == p->sat && slots[i].opaque == opaque) { sl = &slots[i]; break; }
+            slots[i].sat == p->sat && slots[i].dim == p->dim && slots[i].opaque == opaque && slots[i].fill == (opaque ? ds_color(DS_C_SURFACE) : 0)) { sl = &slots[i]; break; }
     if (!sl) { sl = &slots[slot_next]; slot_next = (slot_next + 1) % SLOTS; sl->hash = hash + 1; }
     if (sl->cap < (size_t)sw * sh) {
         free(sl->px);
@@ -200,7 +212,7 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
         if (!sl->px) return;
         sl->hash = hash + 1;
     }
-    sl->sx0 = sx0; sl->sy0 = sy0; sl->sw = sw; sl->sh = sh; sl->blur = blur; sl->sat = p->sat; sl->opaque = opaque;
+    sl->sx0 = sx0; sl->sy0 = sy0; sl->sw = sw; sl->sh = sh; sl->blur = blur; sl->sat = p->sat; sl->dim = p->dim; sl->opaque = opaque; sl->fill = opaque ? ds_color(DS_C_SURFACE) : 0;
     uint32_t *B = sl->px;
     if (sl->hash != hash) {
         sl->hash = hash;
@@ -212,6 +224,12 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
             blur_h(buf_a, buf_t, sw, sh, blur); blur_v(buf_t, B, sw, sh, blur);
             blur_h(B, buf_t, sw, sh, blur);     blur_v(buf_t, B, sw, sh, blur);
             if (p->sat != 256) for (size_t i = 0; i < (size_t)sw * sh; i++) B[i] = saturate(B[i], p->sat);
+            if (p->dim) for (size_t i = 0; i < (size_t)sw * sh; i++) {          /* the brighter a pixel, the more it is darkened */
+                uint32_t c = B[i];
+                int l = ((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) >> 8;
+                int k = 256 - (p->dim * l >> 8);
+                B[i] = ((uint32_t)((c >> 16 & 255) * k >> 8) << 16) | ((uint32_t)((c >> 8 & 255) * k >> 8) << 8) | (uint32_t)((c & 255) * k >> 8);
+            }
         }
     }
 

@@ -38,11 +38,14 @@ typedef struct {
     int accent_tint;        /* 1: tinted with the accent instead of the mode's glass tint */
     int light_deg;          /* where the light is, degrees clockwise from straight up */
     int elevation;          /* ds_elev_t of the shadow under it */
+    int dim;                /* Q8: bright parts of the backdrop are darkened by up to this much, so a light label always has something to stand on (clear glass) */
 } ds_glass_t;
 
 ds_glass_t ds_glass_look(ds_glass_look_t look);
 /* how bright the backdrop under the last glass drawn was (0..255): clear glass has no tint to speak of, so its label colour follows this */
 int ds_glass_last_luminance(void);
+/* the same for a rectangle of the surface as it is now: ask it for the place a label sits, after the glass was drawn */
+int ds_glass_surface_luminance(const gfx_surface_t *s, int x, int y, int w, int h);
 void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_glass_t *p);
 static inline ds_glass_shape_t ds_glass_rect(int x, int y, int w, int h, int r)
 {

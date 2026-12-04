@@ -23,7 +23,8 @@ SHOTS = [
 for name, _, _ in SHOTS:   # the window only, as a JPEG
     subprocess.check_call(["convert", os.path.join(src, name + ".png"), "-crop", "960x520+90+60", "+repage", "-quality", "86",
                            os.path.join(out, name + ".jpg")])
-shutil.copy(os.path.join(src, "material-lab.mp4"), os.path.join(out, "material-lab.mp4"))
+for v in ("material-lab.mp4", "material-lab-slow.mp4"):
+    shutil.copy(os.path.join(src, v), os.path.join(out, v))
 
 TOKENS = [  # measured by tools/ds_selftest.c on the same fixed-point code the kernel runs
     ("spring snappy", "stiffness 500, damping 40, mass 1", "settles in 405 ms, overshoot 0.1%"),
@@ -36,9 +37,10 @@ TOKENS = [  # measured by tools/ds_selftest.c on the same fixed-point code the k
 ]
 
 PROBLEMS = [
-    "Clear glass in Light mode over a dark backdrop: the label is dark on dark and hard to read. Clear needs a light label (or a dimming layer) when what is under it is dark.",
-    "The glass blur is computed on every draw. Under QEMU without KVM a frame of the lab takes about 0.4 to 0.6 s, so the video below is a slideshow of what a real machine would play smoothly. It needs a cache of the blurred backdrop; it has not been profiled on KVM yet.",
+    "The glass is still slow under QEMU without KVM: a draw of the lab takes about 70 to 140 ms (it was 300 to 600 ms before the blurred backdrop was kept between draws), so the desktop shows 2 to 3 pictures a second there. That is why the video is recorded in capture mode (below) and not from the screen in real time. It has not been profiled on KVM or on real hardware yet.",
+    "The press animation is small by design (a spring of about 100 ms, 3% of the size), so it is easy to miss at 1x: use the 0.25x video.",
     "Button sizes, spring constants and colours are tOS's own values, not measured from macOS 26. They are marked tunable in the code.",
+    "Found and fixed while making this page: Clear glass had unreadable labels over bright parts of the backdrop (it now darkens bright parts, by up to 59%, and its labels are light), and Reduce Transparency in Dark mode showed the Light mode's white (the kept backdrop did not know the colour had changed).",
 ]
 
 def fig(name, title, note):
@@ -54,11 +56,15 @@ html = """<!doctype html>
 the catalog will list every animation with its trigger, beats, easing or spring, duration and token, and a release will not ship an animation that is not on it.</p>
 
 <h2>Material Lab</h2>
-<p>Four looks of the one glass material (blur, saturation, edge lensing, a specular rim that follows the light, adaptive tint), two drops that merge and split, and four ways a button can answer a press.
+<p>Four looks of the one glass material (Clear is the one picked so far) (blur, saturation, edge lensing, a specular rim that follows the light, adaptive tint), two drops that merge and split, and four ways a button can answer a press.
 Screenshots and the video come from tOS running in QEMU.</p>
-<video src="material-lab.mp4" controls muted playsinline preload="metadata" width="1280" height="720"></video>
-<p class="note">The video shows the four press feedbacks (hold and release each button), the two drops merging and splitting, and the light following the pointer.
-It is a slideshow of about 4 frames a second: see "Known problems".</p>
+<div class="vids">
+<figure><video src="material-lab.mp4" controls muted playsinline loop preload="metadata" width="980" height="570"></video><figcaption><b>1x</b> &mdash; 60 frames a second</figcaption></figure>
+<figure><video src="material-lab-slow.mp4" controls muted playsinline loop preload="metadata" width="980" height="570"></video><figcaption><b>0.25x</b> &mdash; slow motion</figcaption></figure>
+</div>
+<p class="note">Hold and release of each of the four buttons (Dip, Deep, Squish, Inset), then the two drops merging and splitting.
+Every frame is one step of 1/60 s of the lab's own clock: a capture mode moves the clock only when asked, so the machine running tOS can be as slow as it likes and no frame is lost.
+The values in the frames are the real ones; the speed is not real time.</p>
 
 <h2>Modes</h2>
 <div class="grid">%s</div>
@@ -88,6 +94,7 @@ h2{font-size:24px;letter-spacing:-.015em;margin:48px 0 12px}
 .sub{color:var(--dim);max-width:65ch;margin:0 0 8px}
 .note{color:var(--dim);font-size:14px;max-width:70ch}
 video,img{max-width:100%;height:auto;border-radius:12px;box-shadow:0 0 0 1px var(--line),0 12px 32px #0003;display:block}
+.vids{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:20px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:20px}
 figure{margin:0}figcaption{font-size:14px;color:var(--dim);margin-top:8px}figcaption b{color:var(--fg)}
 table{width:100%;border-collapse:collapse;font-size:15px}
