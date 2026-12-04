@@ -230,6 +230,8 @@ KERNEL_OBJS = \
     kernel/display/bootlogo.o \
     kernel/display/gfx.o \
     kernel/display/ds.o \
+    kernel/display/ds_glass.o \
+    kernel/display/apps/matlab.o \
     kernel/display/ui_assets.o \
     kernel/display/ui_classic.o \
     kernel/display/uiapp.o \

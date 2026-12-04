@@ -130,6 +130,7 @@ static const app_t apps[] = {
     { "pdf",         "PDF Viewer",    "pdf",        WIN_KIND_PDFVIEWER,   0, 0 },
     { "notes",       "Sticky Notes",  "sticky",     WIN_KIND_STICKYNOTES, 0, 0 },
     { "clock",       "Clock",         "clock",      WIN_KIND_CLOCK,       0, 0 },
+    { "matlab",      "Material Lab",  "paint",      WIN_KIND_NATIVE,      0, 0 },
     { "diskutil",    "Disk Utility",  "diskmgr",    WIN_KIND_DISKMGR,     0, 0 },
     { "snake",       "Snake",         "snake",      WIN_KIND_SNAKE,       0, 0 },
     { "2048",        "2048",          "2048",       WIN_KIND_2048,        0, 0 },
