@@ -65,6 +65,15 @@ jobs:
           rm -f "firefox-$V.source.tar.xz"
           ls ff-src | head -5; df -h / | tail -1
 
+      - name: Patches
+        run: |
+          # cubeb's ALSA backend asks how many channels a device has with a stream_params it never filled in (prefs is whatever was on the stack):
+          # when that says "loopback" it refuses, and Firefox ends with no audio ("Output number of channels is 0")
+          f=ff-src/media/libcubeb/src/cubeb_alsa.c
+          test "$(grep -c '  params.rate = 44100;' $f)" = 1
+          sed -i 's/^  params.rate = 44100;/  memset(\&params, 0, sizeof(params));\n  params.rate = 44100;/' $f
+          grep -n -B2 -A3 'memset(&params' $f
+
       - name: Configure
         run: |
           set -o pipefail
