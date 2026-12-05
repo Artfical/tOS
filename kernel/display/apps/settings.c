@@ -286,6 +286,8 @@ static void draw_section(uiapp_t *a, set_t *st, gfx_surface_t *s, int x, int y, 
         sw(s, px + pw - 54, gy + 10, uihost_get("dock_magnify"));
         row_label(s, px, gy, 1, "Show indicators for open apps", 0);
         sw(s, px + pw - 54, gy + 44 + 10, uihost_get("indicators"));
+        ui_button(s, px + pw - 130, gy + 2 * 44 + 18, 130, 30, "Reset Dock", UI_CARD2, UI_TEXT, 0);
+        gfx_text(s, &ui_font_small, px + 2, gy + 2 * 44 + 26, "Drag icons to put them in another order or take them out.", UI_DIM, 255);
         break;
     }
     case S_DISPLAYS: {
@@ -591,6 +593,7 @@ static void s_press(uiapp_t *a, int lx, int ly, int b)
             }
         if (ui_hit(lx, ly, px + pw - 54, gy + 120 + 10, 40, 24)) uihost_set("dock_magnify", !uihost_get("dock_magnify"));
         if (ui_hit(lx, ly, px + pw - 54, gy + 120 + 44 + 10, 40, 24)) uihost_set("indicators", !uihost_get("indicators"));
+        if (ui_hit(lx, ly, px + pw - 130, gy + 120 + 2 * 44 + 18, 130, 30)) uihost_set("dock_reset", 1);
         break;
     case S_DISPLAYS: {
         int row = (ly - (gy + 176)) / 44;

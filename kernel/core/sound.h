@@ -14,5 +14,7 @@ void sound_open(void);  /* window opened */
 void sound_close(void); /* window closed */
 void sound_error(void); /* invalid action / error dialog */
 void sound_notify(void); /* a notification arrived */
+void sound_poof(void);   /* an icon taken out of the Dock */
+void sound_trash(void);  /* something dropped in the Trash */
 
 #endif

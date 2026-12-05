@@ -67,3 +67,59 @@ void sound_open(void)  { play2(660, 30, 990, 40); }
 void sound_close(void) { play2(880, 30, 550, 40); }
 void sound_error(void) { play2(220, 60, 220, 60); }
 void sound_notify(void) { play2(1320, 40, 1760, 70); }
+
+/* ---- sounds made from noise (tOS's own: nothing recorded, nothing borrowed) ----
+ * 8-bit, 22050 Hz, up to what one buffer holds (about 185 ms). Only with a sound card: a speaker cannot play noise. */
+static uint32_t rng = 0x2545F491u;
+static int noise(void) { rng = rng * 1664525u + 1013904223u; return (int)(rng >> 24) - 128; }     /* -128 .. 127 */
+static uint8_t clamp8(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
+
+/* poof: a puff of air: noise whose top fades away (a low-pass that closes) under a quick swell and a long decay */
+void sound_poof(void)
+{
+    if (!enabled) return;
+    ensure_audio();
+    if (!audio_available()) return;
+    const int n = 3600;
+    int lp = 0;
+    for (int i = 0; i < n; i++) {
+        int k = 150 - 130 * i / n;                                   /* the filter closes: 150/256 .. 20/256 */
+        lp += (noise() - lp) * k >> 8;
+        int env = i < 220 ? i * 255 / 220 : (n - i) * (n - i) / (n / 255 + 1) / (n / 255 + 1) * 255 / 65025;
+        if (env > 255) env = 255;
+        snd_buf[i] = clamp8(128 + (lp * env >> 8) * 2);
+    }
+    audio_submit(snd_buf, (uint32_t)n);
+}
+
+/* crumple: a soft thud, then paper: many short crackles of different sizes over a faint rustle */
+void sound_trash(void)
+{
+    if (!enabled) return;
+    ensure_audio();
+    if (!audio_available()) return;
+    const int n = 4000;
+    int ph = 0, next = 700, click = 0, rustle = 0;
+    for (int i = 0; i < n; i++) {
+        int v = 0;
+        if (i < 900) {                                               /* the thud: a low triangle, falling away */
+            ph += 4 + (900 - i) / 300;
+            int tri = (ph & 255) < 128 ? (ph & 255) * 2 - 128 : 383 - (ph & 255) * 2;
+            v += tri * (900 - i) / 900 / 2;
+        }
+        if (i >= 700) {
+            if (i >= next) {                                         /* a crackle: its size and the wait for the next are random */
+                click = 40 + ((noise() + 128) * 90 >> 8);
+                next = i + 25 + ((noise() + 128) * 110 >> 8);
+            }
+            int c = click > 0 ? noise() * click >> 7 : 0;
+            if (click > 0) click -= 7;
+            rustle += (noise() - rustle) * 60 >> 8;
+            v += c + (rustle >> 3);
+            int fade = (n - i) * 255 / (n - 700);
+            v = v * fade >> 8;
+        }
+        snd_buf[i] = clamp8(128 + v);
+    }
+    audio_submit(snd_buf, (uint32_t)n);
+}

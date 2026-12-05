@@ -143,6 +143,10 @@ static const app_t apps[] = {
 };
 #define NAPPS ((int)(sizeof(apps) / sizeof(apps[0])))
 
+/* the Dock: what is being done to it (all of it described with the Dock's code below) */
+static const app_t *bounce_app;                       /* an icon that jumps while its app starts */
+static uint32_t bounce_ms;
+
 static const app_t *app_for_window(const window_t *w)
 {
     if (w->kind == WIN_KIND_NATIVE) {
@@ -263,7 +267,7 @@ static void dock_activate(const app_t *a)
         if (!w->open || app_for_window(w) != a) continue;
         if (!best || w->z > best->z) best = w;
     }
-    if (!best) { launch(a); return; }
+    if (!best) { bounce_app = a; bounce_ms = debugmon_uptime_ms(); launch(a); return; }
     sound_click();
     if (best->space != cur_space) { space_switch(best->space); wm_focus_window(best); dirty = 1; return; }
     if (best == wm_focused && !best->minimized) genie(best, 0);
@@ -955,37 +959,136 @@ static dock_slot_t dock[24];
 static int dock_n, dock_x, dock_w, dock_y;
 
 static int app_running(const app_t *a);
+
+/* ---- what the user can do to the Dock: put its icons in another order, take one out, drop one in the Trash ---- */
+static int dock_rank[NAPPS];                          /* smaller = further left */
+static int dock_rank_ready;
+static uint32_t dock_hidden;                          /* bit i: apps[i] was taken out of the Dock */
+static void dock_rank_init(void) { if (!dock_rank_ready) { for (int i = 0; i < NAPPS; i++) dock_rank[i] = i; dock_rank_ready = 1; } }
+
+static struct { int state; const app_t *app; int px, py, x, y, insert; } ddrag;          /* 1: pressed on an icon, 2: dragging it */
+static struct { const app_t *app; int x, y; uint32_t t0; } dret;                           /* an icon let go over the Trash flies back */
+static struct { int x, y; uint32_t t0; } poofs[4];                                         /* puffs of smoke where an icon was taken out */
+static struct { const app_t *app; int x, y; uint32_t t0; } dfly;                           /* an app that goes into the Trash */
+static struct { const app_t *app; int state; } drm;                                        /* an app being deleted: 1 asking for the password, 2 removing */
+static uint32_t trash_pulse_ms;
+static ds_anim_t dock_mag, slot_off[NAPPS + 2];       /* how magnified the Dock is (0..1); what keeps an icon from jumping when the order changes */
+static int slot_last[NAPPS + 2], slot_seen[NAPPS + 2], dock_mag_init;
+static uint32_t dock_step_ms;
+
+static int app_index(const app_t *a) { return (int)(a - apps); }
+
+static int dock_visible(int i)
+{
+    if (dock_hidden & (1u << i)) return 0;
+    if (apps[i].dock == 1) return 1;
+    if (apps[i].dock == 3) {                           /* an installed package's app (/system/pkg/<id>), or one that is open */
+        if (drm.app == &apps[i] && drm.state == 2) return 0;
+        char pk[48] = "/system/pkg/";
+        strcat(pk, apps[i].id);
+        return uihost_exists(pk) == 2 || app_running(&apps[i]);
+    }
+    return 0;
+}
+
+/* once a frame: the springs of the Dock */
+static void dock_step(void)
+{
+    uint32_t now = debugmon_uptime_ms();
+    int dt = dock_step_ms ? (int)(now - dock_step_ms) : 16;
+    dock_step_ms = now;
+    if (dt > 100) dt = 100;
+    if (!dock_mag_init) { ds_anim_set(&dock_mag, 0); for (int k = 0; k < NAPPS + 2; k++) ds_anim_set(&slot_off[k], 0); dock_mag_init = 1; }
+    int want = hover_dock >= 0 && dock_magnify && ddrag.state != 2;
+    ds_anim_to(&dock_mag, want ? DS_Q : 0);
+    ds_spring_cfg_t sn = ds_spring_preset(DS_SPRING_SNAPPY);
+    if (ds_prefs.reduce_motion) ds_anim_set(&dock_mag, want ? DS_Q : 0); else ds_anim_step(&dock_mag, sn, dt);
+    int busy = !ds_anim_done(&dock_mag);
+    for (int k = 0; k < NAPPS + 2; k++) {
+        ds_anim_to(&slot_off[k], 0);
+        if (ds_prefs.reduce_motion) ds_anim_set(&slot_off[k], 0); else ds_anim_step(&slot_off[k], sn, dt);
+        if (!ds_anim_done(&slot_off[k])) busy = 1;
+    }
+    if (busy) dirty = 1;
+}
+
 static void layout_dock(void)
 {
+    dock_rank_init();
+    int ord[NAPPS], no = 0;
+    for (int i = 0; i < NAPPS; i++) if (dock_visible(i) && !(ddrag.state == 2 && ddrag.app == &apps[i])) ord[no++] = i;
+    for (int i = 1; i < no; i++) {                                         /* by rank (insertion sort: a handful of icons) */
+        int v = ord[i], j = i - 1;
+        while (j >= 0 && dock_rank[ord[j]] > dock_rank[v]) { ord[j + 1] = ord[j]; j--; }
+        ord[j + 1] = v;
+    }
+    /* the slots: the launcher, the apps (a gap where a dragged icon would land), the Trash */
+    int key[24], gap = -1, n = 0;                                          /* key: apps index, NAPPS = launcher, NAPPS + 1 = Trash, -1 = the gap */
+    key[n++] = NAPPS;
+    int ins = 0;
+    if (ddrag.state == 2) {                                                /* where the dragged icon would go: by the middle of the icons without it */
+        int bw = DOCK_PAD * 2 + 14 + (no + 3) * DOCK_ICON + (no + 2) * DOCK_GAP;
+        int x0 = (SW - bw) / 2 + DOCK_PAD + DOCK_ICON + DOCK_GAP;
+        for (int i = 0; i < no; i++) if (ddrag.x > x0 + i * (DOCK_ICON + DOCK_GAP) + DOCK_ICON / 2) ins = i + 1;
+        ddrag.insert = ins;
+    }
+    for (int i = 0; i < no; i++) {
+        if (ddrag.state == 2 && i == ins) { gap = n; key[n++] = -1; }
+        key[n++] = ord[i];
+    }
+    if (ddrag.state == 2 && ins == no) { gap = n; key[n++] = -1; }
+    key[n++] = NAPPS + 1;
     dock_n = 0;
-    dock[dock_n++] = (dock_slot_t){ 0, 0, DOCK_ICON, 0, 1 };              /* launcher */
-    for (int i = 0; i < NAPPS; i++) {
-        int show = apps[i].dock == 1;
-        if (apps[i].dock == 3) {                       /* an installed package's app (/system/pkg/<id>), or one that is open */
-            char pk[48] = "/system/pkg/";
-            strcat(pk, apps[i].id);
-            show = uihost_exists(pk) == 2 || app_running(&apps[i]);
+    /* the size of each: continuous, by how far its middle is from the pointer (the Dock grows under it like the Mac's) */
+    int sizes[24], base_cx[24];
+    int bx = 0;
+    for (int i = 0; i < n; i++) { if (key[i] == NAPPS + 1) bx += 14; base_cx[i] = bx + DOCK_ICON / 2; bx += DOCK_ICON + DOCK_GAP; }
+    int basew = DOCK_PAD * 2 + bx - DOCK_GAP + 14 * 0;
+    int bx0 = (SW - basew) / 2 + DOCK_PAD;
+    int mag = dock_magnify && ddrag.state != 2 ? dock_mag.x : 0;
+    for (int i = 0; i < n; i++) {
+        sizes[i] = DOCK_ICON;
+        if (mag > 0 && key[i] != -1) {
+            int d = mx - (bx0 + base_cx[i]);
+            if (d < 0) d = -d;
+            const int R = 120, EXTRA = 28;
+            if (d < R) {
+                int bump = (4096 + gfx_cos(d * 180 / R)) / 2;               /* 4096 under the pointer, falling to 0 at R */
+                sizes[i] = DOCK_ICON + EXTRA * bump / 4096 * mag / DS_Q;
+            }
         }
-        if (show) dock[dock_n++] = (dock_slot_t){ 0, 0, DOCK_ICON, &apps[i], 0 };
     }
-    dock[dock_n++] = (dock_slot_t){ 0, 0, DOCK_ICON, 0, 2 };              /* trash */
-    /* sizes: the icon under the pointer and its neighbours grow a little */
-    for (int i = 0; i < dock_n; i++) {
-        int d = hover_dock < 0 ? 99 : (i > hover_dock ? i - hover_dock : hover_dock - i);
-        dock[i].size = !dock_magnify ? DOCK_ICON : d == 0 ? 60 : d == 1 ? 54 : DOCK_ICON;
-    }
-    int total = DOCK_PAD * 2 + 14;                                        /* 14: the separator */
-    for (int i = 0; i < dock_n; i++) total += dock[i].size + (i ? DOCK_GAP : 0);
+    int total = DOCK_PAD * 2;
+    for (int i = 0; i < n; i++) { total += sizes[i] + (i ? DOCK_GAP : 0); if (key[i] == NAPPS + 1) total += 14; }
     dock_w = total;
     dock_x = (SW - total) / 2;
     dock_y = SH - DOCK_MARGIN - DOCK_H;
     int x = dock_x + DOCK_PAD;
-    for (int i = 0; i < dock_n; i++) {
-        if (dock[i].special == 2) x += 14;
-        dock[i].x = x;
-        dock[i].y = dock_y + DOCK_H - DOCK_PAD - dock[i].size;
-        x += dock[i].size + DOCK_GAP;
+    uint32_t now = debugmon_uptime_ms();
+    for (int i = 0; i < n; i++) {
+        if (key[i] == NAPPS + 1) x += 14;
+        int k = key[i];
+        if (k >= 0) {
+            if (slot_seen[k] && (slot_last[k] - x > 24 || x - slot_last[k] > 24)) slot_off[k].x += (slot_last[k] - x) * DS_Q;   /* the order changed: slide, do not jump */
+            slot_last[k] = x; slot_seen[k] = 1;
+            int xx = x + (slot_off[k].x + (slot_off[k].x < 0 ? -DS_Q / 2 : DS_Q / 2)) / DS_Q;
+            int sz = sizes[i];
+            int yy = dock_y + DOCK_H - DOCK_PAD - sz;
+            if (k < NAPPS && bounce_app == &apps[k]) {                      /* a jump while the app starts: two, each lower than the last */
+                uint32_t t = now - bounce_ms;
+                if (t < 1500) { int hgt = (int)(30 * gfx_sin((int)(t * 180 / 420) % 180) / 4096) * (1500 - (int)t) / 1500; yy -= hgt < 0 ? -hgt : hgt; dirty = 1; }
+                else bounce_app = 0;
+            }
+            if (k == NAPPS + 1 && trash_pulse_ms && now - trash_pulse_ms < 320) {   /* the Trash swells when something goes in */
+                int pp = (int)(now - trash_pulse_ms);
+                int grow = 12 * gfx_sin(pp * 180 / 320) / 4096;
+                sz += grow; xx -= grow / 2; yy -= grow; dirty = 1;
+            }
+            dock[dock_n++] = (dock_slot_t){ xx, yy, sz, k < NAPPS ? &apps[k] : 0, k == NAPPS ? 1 : k == NAPPS + 1 ? 2 : 0 };
+        }
+        x += sizes[i] + DOCK_GAP;
     }
+    (void)gap;
 }
 
 static int dock_hit(int x, int y)
@@ -1003,12 +1106,109 @@ static int app_running(const app_t *a)
     return 0;
 }
 
-static void draw_dock(void)
+static void prefs_save(void);
+
+static void dock_poof(int x, int y)
+{
+    int k = 0;
+    for (int i = 0; i < 4; i++) if (!poofs[i].t0 || debugmon_uptime_ms() - poofs[i].t0 > 450) { k = i; break; }
+    poofs[k].x = x; poofs[k].y = y; poofs[k].t0 = debugmon_uptime_ms();
+    sound_poof();
+    dirty = 1;
+}
+
+static void dock_reorder(const app_t *a, int ins)
 {
     layout_dock();
-    {                                                      /* the Dock's own glass, behind the icons */
+    int ord[NAPPS], no = 0;
+    for (int i = 0; i < NAPPS; i++) if (dock_visible(i) && &apps[i] != a) ord[no++] = i;
+    for (int i = 1; i < no; i++) { int v = ord[i], j = i - 1; while (j >= 0 && dock_rank[ord[j]] > dock_rank[v]) { ord[j + 1] = ord[j]; j--; } ord[j + 1] = v; }
+    if (ins > no) ins = no;
+    int r = 0;
+    for (int i = 0; i < no; i++) { if (i == ins) dock_rank[app_index(a)] = r++; dock_rank[ord[i]] = r++; }
+    if (ins >= no) dock_rank[app_index(a)] = r++;
+    for (int i = 0; i < NAPPS; i++) if (!dock_visible(i) && &apps[i] != a) dock_rank[i] = 100 + i;
+    prefs_save();
+    dirty = 1;
+}
+
+static void dock_remove(const app_t *a, int x, int y)
+{
+    dock_hidden |= 1u << app_index(a);
+    dock_poof(x, y);
+    prefs_save();
+}
+
+/* an icon let go over the Trash: an app that came from the store is deleted (after the password); one that came with tOS only leaves the Dock */
+static void dock_trash(const app_t *a, int x, int y)
+{
+    if (a->dock == 3) {
+        drm.app = a; drm.state = 1;
+        dret.app = a; dret.x = x; dret.y = y; dret.t0 = debugmon_uptime_ms();
+        char why[96] = "delete ";
+        strcat(why, a->title);
+        uihost_authorize(why);
+    } else {
+        dock_remove(a, x, y);
+        trash_pulse_ms = debugmon_uptime_ms();
+    }
+    dirty = 1;
+}
+
+/* once a frame: the password for deleting an app, and the deleting */
+static void dock_poll(void)
+{
+    if (drm.state == 1) {
+        int r = uihost_authorized();
+        if (r > 0) {
+            if (uihost_store_start(3, drm.app->id) == 0) {              /* TPKG_OP_REMOVE */
+                drm.state = 2;
+                dfly.app = drm.app; dfly.x = dret.x; dfly.y = dret.y; dfly.t0 = debugmon_uptime_ms();
+                dret.app = 0;
+                trash_pulse_ms = debugmon_uptime_ms() + 230;
+                sound_trash();
+            } else drm.state = 0;
+            dirty = 1;
+        } else if (r < 0) { drm.state = 0; dirty = 1; }
+    } else if (drm.state == 2) {
+        char pk[48] = "/system/pkg/";
+        strcat(pk, drm.app->id);
+        if (uihost_exists(pk) != 2) { drm.state = 0; dirty = 1; }
+    }
+}
+
+/* once a frame while the pointer is held on an icon */
+static void dock_drag_step(int btn)
+{
+    if (ddrag.state == 1) {
+        if (!(btn & 1)) { ddrag.state = 0; dock_activate(ddrag.app); dirty = 1; return; }
+        int dx = mx - ddrag.px, dy = my - ddrag.py;
+        if (dx * dx + dy * dy <= 64) return;
+        ddrag.state = 2;
+    }
+    ddrag.x = mx; ddrag.y = my;
+    dirty = 1;
+    if (btn & 1) return;
+    const app_t *a = ddrag.app;
+    int ins = ddrag.insert;
+    ddrag.state = 0;
+    layout_dock();
+    int d = dock_hit(mx, my);
+    int over_trash = d >= 0 && dock[d].special == 2;
+    int in_dock = my >= dock_y - 24 && mx >= dock_x - 24 && mx < dock_x + dock_w + 24;
+    if (over_trash) dock_trash(a, mx, my);
+    else if (in_dock) dock_reorder(a, ins);
+    else dock_remove(a, mx, my);
+}
+
+static void draw_dock(void)
+{
+    dock_step();
+    layout_dock();
+    {                                                      /* the Dock's own glass: nearly clear, so what is behind shows, and the edge (lens and rim) is what you see */
         ds_glass_t g = ds_glass_look(DS_GLASS_CLEAR);
         g.elevation = DS_E_POPOVER;
+        g.dim = 0; g.tint_scale = 30; g.adapt = 0; g.blur = 5; g.lens_px = 16; g.lens_str = 256; g.rim = 255; g.glow = 120;
         ds_glass_shape_t sh = ds_glass_rect(dock_x, dock_y, dock_w, DOCK_H, 24);
         ds_glass_draw(&bs, &sh, &g);
     }
@@ -1020,15 +1220,66 @@ static void draw_dock(void)
         if (dock_indicators && dock[i].app && app_running(dock[i].app))
             gfx_circle(&bs, dock[i].x + dock[i].size / 2, dock_y + DOCK_H - 4, 2, 0xFFFFFF, 220);
     }
-    if (hover_dock >= 0 && hover_dock < dock_n && !menu_which) {
+    if (hover_dock >= 0 && hover_dock < dock_n && !menu_which && ddrag.state != 2) {
         const char *label = dock[hover_dock].special == 1 ? "Applications" :
                             dock[hover_dock].special == 2 ? "Trash" : dock[hover_dock].app->title;
         int tw = gfx_text_width(&ui_font_regular, label);
         int lx = dock[hover_dock].x + dock[hover_dock].size / 2 - (tw + 20) / 2;
-        int ly = dock_y - 40;
+        int ly = dock_y - 40 - (dock[hover_dock].size - DOCK_ICON);
         gfx_shadow(&bs, lx, ly, tw + 20, 26, 120);
         glass_panel(lx, ly, tw + 20, 26, 8, 1024);
         gfx_text(&bs, &ui_font_regular, lx + 10, ly + 5, label, P_TEXT, 255);
+    }
+    uint32_t now = debugmon_uptime_ms();
+    if (ddrag.state == 2) {                                 /* the icon in the hand: a little larger, with a shadow; above the Dock it says Remove */
+        const char *k2 = ddrag.app->icon;
+        int sz = 60, gx = ddrag.x - sz / 2, gy = ddrag.y - sz / 2;
+        gfx_shadow(&bs, gx + 4, gy + 6, sz - 8, sz - 8, 120);
+        gfx_blit_scaled(&bs, icon(k2, 1), gx, gy, sz, sz, 240);
+        int in_dock = ddrag.y >= dock_y - 24;
+        int d = dock_hit(ddrag.x, ddrag.y);
+        int over_trash = d >= 0 && dock[d].special == 2;
+        if (!in_dock || over_trash) {
+            const char *t = over_trash && ddrag.app->dock == 3 ? "Delete" : "Remove";
+            int tw = gfx_text_width(&ui_font_regular, t);
+            int lx = ddrag.x - (tw + 24) / 2, ly = gy - 34;
+            gfx_shadow(&bs, lx, ly, tw + 24, 26, 120);
+            glass_panel(lx, ly, tw + 24, 26, 13, 1024);
+            gfx_text(&bs, &ui_font_regular, lx + 12, ly + 5, t, P_TEXT, 255);
+        }
+    }
+    if (dret.app) {                                         /* an icon let go over the Trash while the password is asked: it flies back to its place */
+        int p = (int)((now - dret.t0) * 1024 / 240);
+        if (p >= 1024 || drm.state != 1) { if (drm.state != 1) dret.app = 0; else if (p >= 1024) dret.app = 0; }
+        else {
+            int e = ease(p), tx = 0, ty = dock_y + 10;
+            for (int i = 0; i < dock_n; i++) if (dock[i].app == dret.app) { tx = dock[i].x; ty = dock[i].y; }
+            if (!tx) tx = dret.x;
+            int xx = dret.x - 30 + ((tx - (dret.x - 30)) * e >> 10), yy = dret.y - 30 + ((ty - (dret.y - 30)) * e >> 10);
+            gfx_blit_scaled(&bs, icon(dret.app->icon, 1), xx, yy, 60 - (12 * e >> 10), 60 - (12 * e >> 10), 240);
+            dirty = 1;
+        }
+    }
+    if (dfly.app) {                                         /* an app going into the Trash: it shrinks and fades towards it */
+        int p = (int)((now - dfly.t0) * 1024 / 260);
+        int tx = SW / 2, ty = dock_y + 20;
+        for (int i = 0; i < dock_n; i++) if (dock[i].special == 2) { tx = dock[i].x + dock[i].size / 2; ty = dock[i].y + dock[i].size / 2; }
+        if (p >= 1024) dfly.app = 0;
+        else {
+            int e = ease(p), sz = 60 - (46 * e >> 10);
+            int cx = dfly.x + ((tx - dfly.x) * e >> 10), cy = dfly.y + ((ty - dfly.y) * e >> 10);
+            gfx_blit_scaled(&bs, icon(dfly.app->icon, 1), cx - sz / 2, cy - sz / 2, sz, sz, 255 - (200 * e >> 10));
+            dirty = 1;
+        }
+    }
+    for (int i = 0; i < 4; i++) {                           /* poof: a puff of smoke that opens and thins out */
+        if (!poofs[i].t0) continue;
+        int p = (int)((now - poofs[i].t0) * 1024 / 420);
+        if (p >= 1024) { poofs[i].t0 = 0; continue; }
+        int e = ease(p), rr = 12 + (26 * e >> 10), off = 6 + (24 * e >> 10), al = 210 * (1024 - p) >> 10;
+        for (int k = 0; k < 7; k++) gfx_circle(&bs, poofs[i].x + gfx_sin(k * 51) * off / 4096, poofs[i].y - gfx_cos(k * 51) * off / 4096, rr * 7 / 10, 0xE8E8EE, al);
+        gfx_circle(&bs, poofs[i].x, poofs[i].y, rr, 0xF4F4F8, al / 2);
+        dirty = 1;
     }
 }
 
@@ -3159,6 +3410,7 @@ void uihost_set(const char *key, int v)
     else if (!strcmp(key, "shadows")) window_shadows = v ? 1 : 0;
     else if (!strcmp(key, "indicators")) dock_indicators = v ? 1 : 0;
     else if (!strcmp(key, "reduce_motion")) ds_prefs.reduce_motion = v ? 1 : 0;
+    else if (!strcmp(key, "dock_reset")) { dock_hidden = 0; for (int i = 0; i < NAPPS; i++) dock_rank[i] = i; dock_rank_ready = 1; }
     else if (!strncmp(key, "anim_", 5)) {
         for (int i = 0; i < DS_ANIMS; i++) {
             const char *nm = i == DS_A_PAGE ? "anim_page" : i == DS_A_SELECT ? "anim_select" : i == DS_A_CARD ? "anim_card" : "anim_get";
@@ -3191,7 +3443,7 @@ static void set_accent(int v)
 
 static void prefs_save(void)
 {
-    char b[560] = "dark=";
+    char b[1100] = "dark=";
     char n[12];
     n[0] = 0; fmt_num(n, (uint32_t)ui_theme.dark); strcat(b, n);
     strcat(b, "\nmagnify="); n[0] = 0; fmt_num(n, (uint32_t)dock_magnify); strcat(b, n);
@@ -3205,6 +3457,15 @@ static void prefs_save(void)
     strcat(b, "\nicons="); n[0] = 0; fmt_num(n, (uint32_t)gfx_icon_pack()); strcat(b, n);
     strcat(b, "\nautodark="); strcat(b, auto_dark ? "1" : "0");
     strcat(b, "\nreducemotion="); strcat(b, ds_prefs.reduce_motion ? "1" : "0");
+    strcat(b, "\ndockhide="); n[0] = 0; fmt_num(n, dock_hidden); strcat(b, n);
+    {                                                                      /* the Dock's order: the ids of its apps, left to right */
+        dock_rank_init();
+        int ord[NAPPS], no = 0;
+        for (int i = 0; i < NAPPS; i++) if (apps[i].dock == 1 || apps[i].dock == 3) ord[no++] = i;
+        for (int i = 1; i < no; i++) { int v = ord[i], j = i - 1; while (j >= 0 && dock_rank[ord[j]] > dock_rank[v]) { ord[j + 1] = ord[j]; j--; } ord[j + 1] = v; }
+        strcat(b, "\ndockorder=");
+        for (int i = 0; i < no; i++) { if (i) strcat(b, ","); strcat(b, apps[ord[i]].id); }
+    }
     for (int i = 0; i < DS_ANIMS; i++) { strcat(b, "\nanim"); n[0] = 0; fmt_num(n, (uint32_t)i); strcat(b, n); strcat(b, "="); n[0] = 0; fmt_num(n, (uint32_t)ds_anim_choice[i]); strcat(b, n); }
     strcat(b, "\nspacewalls=");
     for (int q = 0; q < MAX_SPACES; q++) { char c[2] = { (char)(space_wall[q] < 0 ? '9' : '0' + space_wall[q]), 0 }; strcat(b, c); }
@@ -3245,6 +3506,23 @@ static void prefs_load(void)
     gfx_set_icon_pack(pref_int(t, "icons", 0));
     auto_dark = pref_int(t, "autodark", 0);
     ds_prefs.reduce_motion = pref_int(t, "reducemotion", 0) ? 1 : 0;
+    dock_hidden = (uint32_t)pref_int(t, "dockhide", 0);
+    {
+        char ids[400];
+        dock_rank_init();
+        if (conf_str(t, "dockorder", ids, sizeof ids)) {
+            int r = 0;
+            for (char *q = ids; *q; ) {
+                char *e = q;
+                while (*e && *e != ',') e++;
+                char sv = *e; *e = 0;
+                for (int i = 0; i < NAPPS; i++) if (!strcmp(apps[i].id, q)) dock_rank[i] = r++;
+                if (!sv) break;
+                q = e + 1;
+            }
+            for (int i = 0; i < NAPPS; i++) if (apps[i].dock != 1 && apps[i].dock != 3) dock_rank[i] = 100 + i;
+        }
+    }
     for (int i = 0; i < DS_ANIMS; i++) {
         char k[8] = "anim"; char n[4]; n[0] = 0; fmt_num(n, (uint32_t)i); strcat(k, n);
         int v = pref_int(t, k, 0);
@@ -3516,7 +3794,7 @@ static void press(int x, int y)
     if (d >= 0) {
         if (dock[d].special == 1) { launcher_open = 1; sound_click(); }
         else if (dock[d].special == 2) { char t[224]; ui_trash_dir(t); wm_gfx_open_native("files", t); sound_click(); }
-        else dock_activate(dock[d].app);
+        else { ddrag.state = 1; ddrag.app = dock[d].app; ddrag.px = x; ddrag.py = y; ddrag.x = x; ddrag.y = y; }   /* it counts as a click when it is let go, as a drag when it moves */
         dirty = 1;
         return;
     }
@@ -3661,6 +3939,8 @@ void wm_gfx_tick(void)
         }
     }
 
+    dock_poll();
+    if (ddrag.state) dock_drag_step(btn);
     if (drag_win) {
         if (btn & 1) {
             drag_win->gx = mx - drag_dx;
