@@ -2,6 +2,7 @@
 #include "../uihost.h"
 #include "../ds.h"
 #include "../ds_glass.h"
+#include "../ds_demo.h"
 #include "string.h"
 #include "memory.h"
 
@@ -28,6 +29,7 @@ typedef struct {
     int ms_last, ms_max, ms_sum, ms_n;
     int period;                     /* ms between the last two draws: what the desktop really manages */
     uint32_t last_draw;
+    int demo_view, demo_anim, demo_var;   /* the demo view: one animation of ds_demo, alone on a plain page (for the clean videos) */
     int capture, vstep, vacc, vt;   /* capture mode: the clock moves only when asked, 1/60 s a step, so a slow machine still records every frame */
     uint32_t *bg; int bgw, bgh;     /* the backdrop, drawn once */
 } lab_t;
@@ -99,6 +101,15 @@ static void press_draw(gfx_surface_t *s, lab_t *L, int i, int x, int y)
 static void lab_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
 {
     lab_t *L = a->st;
+    if (L->demo_view) {                                  /* a clean picture: the demo alone, 640 x 400, 160 px in and 60 down; no text */
+        ds_prefs.mode = ui_theme.dark ? DS_DARK : DS_LIGHT;
+        gfx_fill(s, x, y, w, h, ds_color(DS_C_SURFACE));
+        gfx_surface_t c = *s;
+        gfx_clip(&c, x + 160, y + 60, 640, 400);
+        gfx_fill(&c, x + 160, y + 60, 640, 400, ds_color(DS_C_SURFACE));
+        ds_demo_draw(&c, L->demo_anim, L->demo_var, x + 160, y + 60, 640, 400, L->capture ? L->vt : (int)(uihost_ms() % DS_DEMO_LOOP));
+        return;
+    }
     uint32_t t0 = uihost_ms();
     L->period = L->last_draw ? (int)(t0 - L->last_draw) : 0;
     L->last_draw = t0;
@@ -263,7 +274,10 @@ static int lab_tick(uiapp_t *a)
 static void lab_key(uiapp_t *a, int k)
 {
     lab_t *L = a->st;
-    if (k == 'c') { L->capture ^= 1; L->vstep = 0; L->vt = 0; L->vacc = 0; }
+    if (k == 'd') { L->demo_view ^= 1; L->vt = 0; L->vacc = 0; }
+    else if (k == 'a' && L->demo_view) { L->demo_anim = (L->demo_anim + 1) % DS_ANIMS; L->demo_var = 0; L->vt = 0; L->vacc = 0; }
+    else if (k == 'v' && L->demo_view) { L->demo_var = (L->demo_var + 1) % ds_anim_defs[L->demo_anim].n; L->vt = 0; L->vacc = 0; }
+    else if (k == 'c') { L->capture ^= 1; L->vstep = 0; L->vt = 0; L->vacc = 0; }
     else if (k == 'n' && L->capture) { L->vacc += 1000; L->vstep = L->vacc / 60; L->vacc %= 60; }
     a->dirty = 1;
 }

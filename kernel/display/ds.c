@@ -216,3 +216,31 @@ int ds_anim_done(const ds_anim_t *a)
     int d = a->x - a->target;
     return (d < 0 ? -d : d) < 66 && (a->v < 0 ? -a->v : a->v) < 660;       /* within 0.001 and 0.01 per second */
 }
+
+/* ── the animations a user can choose between ──────────────────────────────── */
+const ds_anim_def_t ds_anim_defs[DS_ANIMS] = {
+    { "Page change",      "When another page opens",                  4, { "Crossfade", "Push", "Rise", "Instant" } },
+    { "Selection",        "The highlight that marks where you are",   3, { "Glide", "Stretch", "Instant" } },
+    { "Card press",       "A big card, held and let go",              3, { "Squish", "Dip", "Lift" } },
+    { "Get button",       "A button that works for a while",          3, { "Ring", "Fill", "Spinner" } },
+};
+int ds_anim_choice[DS_ANIMS];
+
+int ds_spring_at(ds_spring_t preset, int ms)
+{
+    static int tab[DS_SPRINGS][257];
+    static int ready;
+    if (!ready) {
+        for (int p = 0; p < DS_SPRINGS; p++) {
+            ds_anim_t a;
+            ds_anim_set(&a, 0); ds_anim_to(&a, DS_Q);
+            for (int i = 0; i <= 256; i++) { tab[p][i] = a.x; ds_anim_step(&a, ds_spring_preset((ds_spring_t)p), 4); }
+        }
+        ready = 1;
+    }
+    if (preset >= DS_SPRINGS) preset = DS_SPRING_SMOOTH;
+    if (ms <= 0) return 0;
+    int i = ms / 4;
+    if (i >= 256) return DS_Q;
+    return tab[preset][i] + (tab[preset][i + 1] - tab[preset][i]) * (ms % 4) / 4;
+}

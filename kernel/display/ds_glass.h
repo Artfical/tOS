@@ -58,4 +58,9 @@ static inline ds_glass_shape_t ds_glass_pair(ds_rrect_t a, ds_rrect_t b, int k)
     return sh;
 }
 
+/* pictures drawn into a surface of their own and put on the screen: a copy, a (bilinear) scaled copy, and the corners cut round */
+void ds_blit(gfx_surface_t *dst, const gfx_surface_t *src, int dx, int dy);
+void ds_blit_scaled(gfx_surface_t *dst, const gfx_surface_t *src, int dx, int dy, int dw, int dh);
+void ds_round_corners(gfx_surface_t *s, int x, int y, int w, int h, int r, uint32_t behind);
+
 #endif

@@ -24,6 +24,7 @@
 #include "ramfs.h"
 #include "bootsplash.h"
 #include "update.h"
+#include "ds.h"
 
 /*
  * The graphical desktop.
@@ -618,6 +619,18 @@ static void glass(int x, int y, int w, int h, int r, uint32_t tint, int tint_alp
         if (x1 > x0) memcpy(back + py * SW + x0, wall_blur + py * SW + x0, (size_t)(x1 - x0) * 4);
     }
     gfx_rrect(&bs, x, y, w, h, r, tint, tint_alpha);
+}
+
+void uihost_wallpaper(gfx_surface_t *s, int x, int y, int w, int h)
+{
+    if (!wall) return;
+    for (int j = 0; j < h; j++) {
+        int py = y + j;
+        if (py < 0 || py >= SH || py >= s->h) continue;
+        int x0 = x < 0 ? 0 : x, x1 = x + w > SW ? SW : x + w;
+        if (x1 > s->w) x1 = s->w;
+        if (x1 > x0) memcpy(s->px + (size_t)py * s->w + x0, wall + (size_t)py * SW + x0, (size_t)(x1 - x0) * 4);
+    }
 }
 
 static void draw_wallpaper(void)
@@ -3076,6 +3089,9 @@ int uihost_get(const char *key)
     if (!strcmp(key, "accent")) return accent_choice;
     if (!strcmp(key, "shadows")) return window_shadows;
     if (!strcmp(key, "indicators")) return dock_indicators;
+    if (!strcmp(key, "reduce_motion")) return ds_prefs.reduce_motion;
+    if (!strncmp(key, "anim_", 5))
+        for (int i = 0; i < DS_ANIMS; i++) { const char *nm = i == DS_A_PAGE ? "anim_page" : i == DS_A_SELECT ? "anim_select" : i == DS_A_CARD ? "anim_card" : "anim_get"; if (!strcmp(key, nm)) return ds_anim_choice[i]; }
     return -1;
 }
 
@@ -3107,6 +3123,13 @@ void uihost_set(const char *key, int v)
     else if (!strcmp(key, "accent")) set_accent(v);
     else if (!strcmp(key, "shadows")) window_shadows = v ? 1 : 0;
     else if (!strcmp(key, "indicators")) dock_indicators = v ? 1 : 0;
+    else if (!strcmp(key, "reduce_motion")) ds_prefs.reduce_motion = v ? 1 : 0;
+    else if (!strncmp(key, "anim_", 5)) {
+        for (int i = 0; i < DS_ANIMS; i++) {
+            const char *nm = i == DS_A_PAGE ? "anim_page" : i == DS_A_SELECT ? "anim_select" : i == DS_A_CARD ? "anim_card" : "anim_get";
+            if (!strcmp(key, nm) && v >= 0 && v < ds_anim_defs[i].n) ds_anim_choice[i] = v;
+        }
+    }
     else if (!strcmp(key, "resolution")) {
         static const int rw[5] = { 1024, 1280, 1366, 1600, 1920 }, rh[5] = { 768, 720, 768, 900, 1080 };
         if (v >= 0 && v < 5) set_resolution(rw[v], rh[v]);
@@ -3133,7 +3156,7 @@ static void set_accent(int v)
 
 static void prefs_save(void)
 {
-    char b[400] = "dark=";
+    char b[560] = "dark=";
     char n[12];
     n[0] = 0; fmt_num(n, (uint32_t)ui_theme.dark); strcat(b, n);
     strcat(b, "\nmagnify="); n[0] = 0; fmt_num(n, (uint32_t)dock_magnify); strcat(b, n);
@@ -3146,6 +3169,8 @@ static void prefs_save(void)
     strcat(b, "\nindicators="); n[0] = 0; fmt_num(n, (uint32_t)dock_indicators); strcat(b, n);
     strcat(b, "\nicons="); n[0] = 0; fmt_num(n, (uint32_t)gfx_icon_pack()); strcat(b, n);
     strcat(b, "\nautodark="); strcat(b, auto_dark ? "1" : "0");
+    strcat(b, "\nreducemotion="); strcat(b, ds_prefs.reduce_motion ? "1" : "0");
+    for (int i = 0; i < DS_ANIMS; i++) { strcat(b, "\nanim"); n[0] = 0; fmt_num(n, (uint32_t)i); strcat(b, n); strcat(b, "="); n[0] = 0; fmt_num(n, (uint32_t)ds_anim_choice[i]); strcat(b, n); }
     strcat(b, "\nspacewalls=");
     for (int q = 0; q < MAX_SPACES; q++) { char c[2] = { (char)(space_wall[q] < 0 ? '9' : '0' + space_wall[q]), 0 }; strcat(b, c); }
     if (utheme_cur >= 0) { strcat(b, "\nusertheme="); strcat(b, utheme_name[utheme_cur]); }
@@ -3184,6 +3209,12 @@ static void prefs_load(void)
     dock_indicators = pref_int(t, "indicators", 1) ? 1 : 0;
     gfx_set_icon_pack(pref_int(t, "icons", 0));
     auto_dark = pref_int(t, "autodark", 0);
+    ds_prefs.reduce_motion = pref_int(t, "reducemotion", 0) ? 1 : 0;
+    for (int i = 0; i < DS_ANIMS; i++) {
+        char k[8] = "anim"; char n[4]; n[0] = 0; fmt_num(n, (uint32_t)i); strcat(k, n);
+        int v = pref_int(t, k, 0);
+        ds_anim_choice[i] = v >= 0 && v < ds_anim_defs[i].n ? v : 0;
+    }
     char sw_[16];
     if (conf_str(t, "spacewalls", sw_, sizeof sw_))
         for (int q = 0; q < MAX_SPACES && sw_[q]; q++) space_wall[q] = sw_[q] >= '0' && sw_[q] <= '2' ? sw_[q] - '0' : -1;

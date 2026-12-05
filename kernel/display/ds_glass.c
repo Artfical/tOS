@@ -325,3 +325,48 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
         }
     }
 }
+
+/* ── pictures: drawn off to the side, then copied or scaled onto the screen ──────────────────────────────────────── */
+void ds_blit(gfx_surface_t *dst, const gfx_surface_t *src, int dx, int dy)
+{
+    for (int j = 0; j < src->h; j++) {
+        int y = dy + j;
+        if (y < dst->cy0 || y >= dst->cy1) continue;
+        int x0 = imax(dx, dst->cx0), x1 = imin(dx + src->w, dst->cx1);
+        if (x1 > x0) memcpy(dst->px + (size_t)y * dst->w + x0, src->px + (size_t)j * src->w + (x0 - dx), (size_t)(x1 - x0) * 4);
+    }
+}
+
+void ds_blit_scaled(gfx_surface_t *dst, const gfx_surface_t *src, int dx, int dy, int dw, int dh)
+{
+    if (dw <= 0 || dh <= 0) return;
+    for (int j = 0; j < dh; j++) {
+        int y = dy + j;
+        if (y < dst->cy0 || y >= dst->cy1) continue;
+        int yq = (int)((int64_t)(j * 2 + 1) * src->h * 16 / (2 * dh));
+        for (int i = 0; i < dw; i++) {
+            int x = dx + i;
+            if (x < dst->cx0 || x >= dst->cx1) continue;
+            int xq = (int)((int64_t)(i * 2 + 1) * src->w * 16 / (2 * dw));
+            dst->px[(size_t)y * dst->w + x] = sample(src->px, src->w, src->h, xq, yq);
+        }
+    }
+}
+
+/* the four corners of a picture, outside a radius r, painted with the colour behind it (anti-aliased) */
+void ds_round_corners(gfx_surface_t *s, int x, int y, int w, int h, int r, uint32_t behind)
+{
+    for (int j = 0; j < r; j++)
+        for (int i = 0; i < r; i++) {
+            int dx = r - i, dy = r - j;                                   /* distance of the pixel centre from the corner's circle centre, in px */
+            int d = (int)isqrt64((uint64_t)((int64_t)(dx * 16 - 8) * (dx * 16 - 8) + (int64_t)(dy * 16 - 8) * (dy * 16 - 8)));   /* 1/16 px */
+            int cov = clamp((r * 16 + 8 - d) * 255 / 16, 0, 255);       /* how much of the picture stays */
+            if (cov == 255) continue;
+            int px[4] = { x + i, x + w - 1 - i, x + i, x + w - 1 - i }, py[4] = { y + j, y + j, y + h - 1 - j, y + h - 1 - j };
+            for (int k = 0; k < 4; k++) {
+                if (px[k] < s->cx0 || px[k] >= s->cx1 || py[k] < s->cy0 || py[k] >= s->cy1) continue;
+                uint32_t *p = &s->px[(size_t)py[k] * s->w + px[k]];
+                *p = mix(behind, *p, cov);
+            }
+        }
+}

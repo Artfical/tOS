@@ -96,4 +96,12 @@ void ds_anim_kick(ds_anim_t *a, int velocity);                        /* the rel
 void ds_anim_step(ds_anim_t *a, ds_spring_cfg_t cfg, int dt_ms);
 int  ds_anim_done(const ds_anim_t *a);
 
+/* ── the animations a user can choose between (System Settings > Animations; the catalog lists the same) ───────────────────────── */
+typedef enum { DS_A_PAGE, DS_A_SELECT, DS_A_CARD, DS_A_GET, DS_ANIMS } ds_anim_id_t;
+typedef struct { const char *name, *note; int n; const char *variant[4]; } ds_anim_def_t;
+extern const ds_anim_def_t ds_anim_defs[DS_ANIMS];
+extern int ds_anim_choice[DS_ANIMS];                                  /* the variant in force for each (0 .. n-1); saved with the desktop's settings */
+/* where a preset spring is `ms` after it was let go from 0 towards 1 (Q16): a table made once, so a demo is a plain function of time */
+int ds_spring_at(ds_spring_t preset, int ms);
+
 #endif

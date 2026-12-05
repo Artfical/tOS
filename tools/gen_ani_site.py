@@ -25,6 +25,16 @@ for name, _, _ in SHOTS:   # the window only, as a JPEG
                            os.path.join(out, name + ".jpg")])
 for v in ("material-lab.mp4", "material-lab-slow.mp4"):
     shutil.copy(os.path.join(src, v), os.path.join(out, v))
+if os.path.isdir(os.path.join(src, "demos")):
+    os.makedirs(os.path.join(out, "demos"), exist_ok=True)
+    for f in os.listdir(os.path.join(src, "demos")):
+        if f.endswith((".mp4", ".jpg")):
+            shutil.copy(os.path.join(src, "demos", f), os.path.join(out, "demos", f))
+if os.path.isdir(os.path.join(src, "appstore")):          # the App Store's videos and pages, beside the rest (no page of their own)
+    os.makedirs(os.path.join(out, "appstore"), exist_ok=True)
+    for f in os.listdir(os.path.join(src, "appstore")):
+        if f.endswith((".mp4", ".jpg")):
+            shutil.copy(os.path.join(src, "appstore", f), os.path.join(out, "appstore", f))
 
 TOKENS = [  # measured by tools/ds_selftest.c on the same fixed-point code the kernel runs
     ("spring snappy", "stiffness 500, damping 40, mass 1", "settles in 405 ms, overshoot 0.1%"),
@@ -42,6 +52,65 @@ PROBLEMS = [
     "Button sizes, spring constants and colours are tOS's own values, not measured from macOS 26. They are marked tunable in the code.",
     "Found and fixed while making this page: Clear glass had unreadable labels over bright parts of the backdrop (it now darkens bright parts, by up to 59%, and its labels are light), and Reduce Transparency in Dark mode showed the Light mode's white (the kept backdrop did not know the colour had changed).",
 ]
+
+# the App Store: the animations still being chosen, a short video of each variant (and a 0.25x one), and the pages
+GROUPS = [
+    ("page", "Page change", "When another page opens: the old page leaves in 132 ms, the new one comes in over 220 ms.",
+     [("crossfade", "Crossfade, the new page rises 10 px"), ("push", "Push: the new page slides in from the right"), ("rise", "Rise: a longer rise, 28 px"), ("instant", "Instant")]),
+    ("side", "Sidebar selection", "The highlight that marks where you are.",
+     [("glide", "Glide: one spring"), ("stretch", "Stretch: the leading edge is fast, the other follows"), ("instant", "Instant")]),
+    ("hero", "Featured card, pressed", "Press and hold, then let go.",
+     [("squish", "Squish: wider and shorter"), ("dip", "Dip: smaller, 0.97"), ("lift", "Lift: bigger, with a shadow")]),
+    ("get", "Get button, installing", "A pretend install of 1.2 s (no network), to show the button's states.",
+     [("ring", "Ring: the capsule becomes a progress ring"), ("fill", "Fill: the capsule fills from the left"), ("spinner", "Spinner: the label is replaced by a spinner")]),
+]
+APPSHOTS = [("as-discover", "Discover"), ("as-develop", "Develop"), ("as-categories", "Categories"), ("as-updates", "Updates"), ("as-search", "Search"), ("as-app", "An app's page")]
+
+def appstore_section():
+    d = os.path.join(src, "appstore")
+    if not os.path.isdir(d):
+        return ""
+    out = ['<h2>App Store</h2><p>The tOS App Store laid out as the Mac App Store is (sidebar with Search, Discover, Create, Work, Play, Develop, Categories, Updates; a featured card; an app\'s page with its developer, a Get button and a strip of facts). '
+           'It uses the Clear glass and the Squish press chosen in the Material Lab. Below, each animation still to be chosen, in every variant it has. Every frame is one step of 1/60 s of the app\'s own clock, as above.</p>']
+    shots = [n for n, _ in APPSHOTS if os.path.exists(os.path.join(d, n + ".jpg"))]
+    if shots:
+        out.append('<div class="grid">' + "".join('<figure><a href="appstore/%s.jpg"><img src="appstore/%s.jpg" width="1000" height="672" alt="%s" loading="lazy"></a><figcaption><b>%s</b></figcaption></figure>' % (n, n, t, t) for n, t in APPSHOTS if n in shots) + "</div>")
+    for gid, title, note, variants in GROUPS:
+        cells = []
+        for i, (vid, label) in enumerate(variants):
+            f = "%s-%d" % (gid, i)
+            if not os.path.exists(os.path.join(d, f + ".mp4")):
+                continue
+            cells.append('<figure><video src="appstore/%s.mp4" controls muted playsinline loop preload="metadata" width="1000" height="672"></video>'
+                         '<figcaption><b>%s</b> &mdash; %s</figcaption>%s</figure>' % (
+                             f, "ABCD"[i], label,
+                             ('<details><summary>0.25x</summary><video src="appstore/%s-slow.mp4" controls muted playsinline loop preload="none" width="1000" height="672"></video></details>' % f) if os.path.exists(os.path.join(d, f + "-slow.mp4")) else ""))
+        if cells:
+            out.append('<h3>%s</h3><p class="note">%s</p><div class="vids">%s</div>' % (title, note, "".join(cells)))
+    return "".join(out)
+
+# the previews: what System Settings > Animations plays under the pointer, one clean video each (src/demos/demo-<animation>-<variant>.mp4)
+PREVIEWS = [("page", "Page change", ["Crossfade", "Push", "Rise", "Instant"]), ("select", "Selection", ["Glide", "Stretch", "Instant"]),
+            ("card", "Card press", ["Squish", "Dip", "Lift"]), ("get", "Get button", ["Ring", "Fill", "Spinner"])]
+
+def previews_section():
+    d = os.path.join(src, "demos")
+    if not os.path.isdir(d):
+        return ""
+    out = ['<h2>Previews</h2><p>What System Settings &rsaquo; Animations plays when the pointer is over an option. Point at one to play it (tap on a phone). '
+           'The movements are a little larger than in the real thing so they show in a small box.</p>']
+    shots = [f for f in ("settings-animations", "settings-hover-push", "settings-hover-stretch") if os.path.exists(os.path.join(d, f + ".jpg"))]
+    if shots:
+        out.append('<div class="grid">' + "".join('<figure><a href="demos/%s.jpg"><img src="demos/%s.jpg" width="820" height="574" alt="System Settings, Animations" loading="lazy"></a></figure>' % (f, f) for f in shots) + "</div>")
+    for an, title, names in PREVIEWS:
+        cells = []
+        for nm in names:
+            f = "demo-%s-%s" % (an, nm.lower())
+            if os.path.exists(os.path.join(d, f + ".mp4")):
+                cells.append('<figure><video class="hv" src="demos/%s.mp4" poster="demos/%s.jpg" muted loop playsinline preload="metadata" width="660" height="420"></video><figcaption><b>%s</b></figcaption></figure>' % (f, f, nm))
+        if cells:
+            out.append('<h3>%s</h3><div class="vids">%s</div>' % (title, "".join(cells)))
+    return "".join(out)
 
 def fig(name, title, note):
     return ('<figure><a href="%s.jpg"><img src="%s.jpg" width="960" height="520" alt="%s" loading="lazy"></a>'
@@ -69,6 +138,8 @@ The values in the frames are the real ones; the speed is not real time.</p>
 <h2>Modes</h2>
 <div class="grid">%s</div>
 
+%s
+%s
 <h2>Tokens</h2>
 <table><thead><tr><th>Token</th><th>Value</th><th>Measured</th></tr></thead><tbody>%s</tbody></table>
 <p class="note">The springs and easings are measured on the same integer code the kernel runs (<code>kernel/display/ds.c</code>); the values themselves are tOS's own and tunable.
@@ -77,12 +148,19 @@ Where a value comes from a real site (regards.design records), the link is next 
 <h2>Known problems</h2>
 <ul>%s</ul>
 <p class="note">Updated with every build. Not an Apple product: no Apple fonts, icons or sounds are used.</p>
-</main></body></html>
-""" % ("".join(fig(*s) for s in SHOTS),
+</main><script src="ani.js"></script></body></html>
+""" % ("".join(fig(*s) for s in SHOTS), appstore_section(), previews_section(),
        "".join("<tr><td>%s</td><td><code>%s</code></td><td>%s</td></tr>" % t for t in TOKENS),
        "".join("<li>%s</li>" % p for p in PROBLEMS))
 open(os.path.join(out, "index.html"), "w").write(html)
 
+open(os.path.join(out, "ani.js"), "w").write("""
+document.querySelectorAll('video.hv').forEach(function (v) {
+  v.addEventListener('mouseenter', function () { v.play(); });
+  v.addEventListener('mouseleave', function () { v.pause(); v.currentTime = 0; });
+  v.addEventListener('click', function () { if (v.paused) v.play(); else { v.pause(); v.currentTime = 0; } });
+});
+""")
 open(os.path.join(out, "style.css"), "w").write("""
 :root{color-scheme:light dark;--bg:#f5f5f7;--fg:#1d1d1f;--dim:#6e6e73;--line:#0000001f}
 @media (prefers-color-scheme:dark){:root{--bg:#101014;--fg:#f5f5f7;--dim:#a1a1a6;--line:#ffffff24}}
@@ -91,6 +169,9 @@ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 Inter,system-u
 main{max-width:1040px;margin:0 auto;padding:48px 20px 80px}
 h1{font-size:40px;letter-spacing:-.02em;margin:0 0 8px}
 h2{font-size:24px;letter-spacing:-.015em;margin:48px 0 12px}
+h3{font-size:18px;margin:32px 0 6px}
+video.hv{cursor:pointer;opacity:.94;transition:opacity .15s ease-out}\nvideo.hv:hover{opacity:1}\ndetails{margin-top:6px;font-size:14px;color:var(--dim)}
+details video{margin-top:8px}
 .sub{color:var(--dim);max-width:65ch;margin:0 0 8px}
 .note{color:var(--dim);font-size:14px;max-width:70ch}
 video,img{max-width:100%;height:auto;border-radius:12px;box-shadow:0 0 0 1px var(--line),0 12px 32px #0003;display:block}

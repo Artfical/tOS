@@ -3,17 +3,20 @@
 #include "string.h"
 #include "memory.h"
 #include "update.h"
+#include "../ds.h"
+#include "../ds_demo.h"
+#include "../ds_glass.h"
 
 /*
  * System Settings, laid out like macOS's: the account at the top of a sidebar, sections with
  * coloured icons below, and on the right grouped rows with switches and segmented controls.
  */
 
-enum { S_NETWORK, S_APPEARANCE, S_DESKTOP, S_DISPLAYS, S_MOUSE, S_USERS, S_GENERAL, S_SERVICES, S_UPDATE, S_COUNT };
-static const char *const sec_name[S_COUNT] = { "Network", "Appearance", "Desktop & Dock", "Displays", "Mouse", "Users & Groups", "General", "Services", "Software Update" };
-static const char *const sec_glyph[S_COUNT] = { "glyph_ethernet-port", "glyph_sun", "glyph_layout-panel-top", "glyph_monitor",
+enum { S_NETWORK, S_APPEARANCE, S_ANIMATIONS, S_DESKTOP, S_DISPLAYS, S_MOUSE, S_USERS, S_GENERAL, S_SERVICES, S_UPDATE, S_COUNT };
+static const char *const sec_name[S_COUNT] = { "Network", "Appearance", "Animations", "Desktop & Dock", "Displays", "Mouse", "Users & Groups", "General", "Services", "Software Update" };
+static const char *const sec_glyph[S_COUNT] = { "glyph_ethernet-port", "glyph_sun", "glyph_move", "glyph_layout-panel-top", "glyph_monitor",
                                                 "glyph_mouse-pointer", "glyph_users", "glyph_info", "glyph_cpu", "glyph_refresh-ccw" };
-static const uint32_t sec_color[S_COUNT] = { 0x2F80ED, 0x1F1F24, 0x14B8A6, 0x3B82F6, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x8E8E93 };
+static const uint32_t sec_color[S_COUNT] = { 0x2F80ED, 0x1F1F24, 0xF59E0B, 0x14B8A6, 0x3B82F6, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x8E8E93 };
 
 #define SIDE 230
 
@@ -32,6 +35,9 @@ typedef struct {
     int asked;                    /* checked for updates since the pane opened */
     char search[24];              /* typed into the sidebar's search field */
     int searching;
+    int ahover, aprev;            /* Animations: the option the pointer is over, and the one it just left (id = animation * 8 + variant, or -1) */
+    uint32_t ahover_ms, aprev_ms;
+    uint32_t *pa, *pb;            /* two pictures a preview is drawn into, to fade between them */
 } set_t;
 
 /* ---- controls ---- */
@@ -99,6 +105,87 @@ static void avatar(gfx_surface_t *s, int cx, int cy, int r, const char *name)
     char in[2] = { name[0] >= 'a' && name[0] <= 'z' ? (char)(name[0] - 32) : name[0], 0 };
     const ui_font_t *f = r > 20 ? &ui_font_title : &ui_font_medium;
     gfx_text_center(s, f, cx - r, cy - f->line_h / 2 + 1, r * 2, in, 0xFFFFFF, 255);
+}
+
+
+/* ---- Animations ---- */
+
+#define ANIM_TOP 148
+#define ANIM_BLOCK 212
+#define CARD_H 128
+#define PREV_H 96
+#define ANIM_CONTENT (ANIM_TOP + DS_ANIMS * ANIM_BLOCK + 20)
+static const char *const anim_key[DS_ANIMS] = { "anim_page", "anim_select", "anim_card", "anim_get" };
+
+/* the option under a point (content coordinates of the pane), or -1: animation * 8 + variant */
+static int anim_card_at(set_t *st, int w, int lx, int ly)
+{
+    int px = SIDE + 1 + 28, pw = w - SIDE - 1 - 56;
+    for (int an = 0; an < DS_ANIMS; an++) {
+        int n = ds_anim_defs[an].n, cw = (pw - (n - 1) * 12) / n, cy = ANIM_TOP + an * ANIM_BLOCK + 46 - st->scroll;
+        for (int v = 0; v < n; v++) if (ui_hit(lx, ly, px + v * (cw + 12), cy, cw, CARD_H)) return an * 8 + v;
+    }
+    return -1;
+}
+
+static int fade_of(set_t *st, int id, uint32_t now)
+{
+    if (id == st->ahover) { uint32_t d = now - st->ahover_ms; return d >= 150 ? 255 : (int)(d * 255 / 150); }
+    if (id == st->aprev) { uint32_t d = now - st->aprev_ms; return d >= 110 ? 0 : 255 - (int)(d * 255 / 110); }
+    return 0;
+}
+
+static void draw_anims(set_t *st, gfx_surface_t *s, int x, int y, int w)
+{
+    ds_prefs.mode = ui_theme.dark ? DS_DARK : DS_LIGHT;
+    int px = x + 28, pw = w - 56;
+    uint32_t now = uihost_ms();
+    gfx_text(s, &ui_font_title, px, y + 18 - st->scroll, "Animations", UI_TEXT, 255);
+    int gy = y + 64 - st->scroll;
+    group(s, px, gy, pw, 1);
+    row_label(s, px, gy, 0, "Reduce motion", 0);
+    sw(s, px + pw - 54, gy + 10, ds_prefs.reduce_motion);
+    gfx_text(s, &ui_font_small, px + 2, gy + 52, "Things stop moving and change with a quick fade instead.", UI_DIM, 255);
+    if (!st->pa) { st->pa = malloc(260 * PREV_H * 4); st->pb = malloc(260 * PREV_H * 4); }
+    if (!st->pa || !st->pb) return;
+    for (int an = 0; an < DS_ANIMS; an++) {
+        const ds_anim_def_t *df = &ds_anim_defs[an];
+        int by = y + ANIM_TOP + an * ANIM_BLOCK - st->scroll;
+        if (by > y + 700 || by + ANIM_BLOCK < y - 20) continue;
+        gfx_text(s, &ui_font_medium, px, by, df->name, UI_TEXT, 255);
+        gfx_text(s, &ui_font_small, px, by + 22, df->note, UI_DIM, 255);
+        int n = df->n, cw = (pw - (n - 1) * 12) / n;
+        if (cw > 260) cw = 260;
+        for (int v = 0; v < n; v++) {
+            int cx = px + v * (cw + 12), cy = by + 46, id = an * 8 + v;
+            int sel = ds_anim_choice[an] == v, hot = id == st->ahover;
+            gfx_rrect(s, cx, cy, cw, CARD_H, 12, UI_CARD, 255);
+            if (sel) gfx_rrect_outline(s, cx - 1, cy - 1, cw + 2, CARD_H + 2, 13, UI_ACCENT, 255);
+            else if (hot) gfx_rrect_outline(s, cx, cy, cw, CARD_H, 12, UI_DIM, 120);
+            int pw2 = cw - 12;
+            gfx_surface_t A, B;
+            gfx_surface_init(&A, st->pa, pw2, PREV_H);
+            gfx_fill(&A, 0, 0, pw2, PREV_H, ds_color(DS_C_SURFACE));
+            ds_demo_draw(&A, an, v, 0, 0, pw2, PREV_H, ds_demo_poster_time(an));
+            int fa = fade_of(st, id, now);
+            if (fa > 0) {
+                gfx_surface_init(&B, st->pb, pw2, PREV_H);
+                gfx_fill(&B, 0, 0, pw2, PREV_H, ds_color(DS_C_SURFACE));
+                uint32_t t0 = id == st->ahover ? st->ahover_ms : st->aprev_ms;
+                ds_demo_draw(&B, an, v, 0, 0, pw2, PREV_H, (int)((now - t0 + (id == st->aprev ? 110 : 0)) % DS_DEMO_LOOP));
+                for (int k = 0; k < pw2 * PREV_H; k++) {          /* the live demo fades in over the still picture */
+                    uint32_t a1 = st->pa[k], b1 = st->pb[k];
+                    uint32_t rb = (((a1 & 0xFF00FF) * (255 - fa) + (b1 & 0xFF00FF) * fa) / 255) & 0xFF00FF, gg = (((a1 & 0x00FF00) * (255 - fa) + (b1 & 0x00FF00) * fa) / 255) & 0x00FF00;
+                    st->pa[k] = rb | gg;
+                }
+            }
+            gfx_surface_t cl = *s;
+            gfx_clip(&cl, cx + 6, cy + 6, pw2, PREV_H);
+            ds_blit(&cl, &A, cx + 6, cy + 6);
+            gfx_text_center(s, sel ? &ui_font_medium : &ui_font_regular, cx, cy + PREV_H + 14, cw, df->variant[v], sel ? UI_ACCENT : UI_TEXT, 255);
+        }
+    }
+    gfx_text(s, &ui_font_small, px + 2, y + ANIM_TOP + DS_ANIMS * ANIM_BLOCK - 20 - st->scroll, "Point at an option to see it move. The previews are a little exaggerated.", UI_DIM, 255);
 }
 
 /* ---- sections ---- */
@@ -440,13 +527,15 @@ static void s_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
     gfx_surface_t c = *s;
     gfx_clip(&c, x + SIDE + 1, y, w - SIDE - 1, h);
     if (st->sec == S_UPDATE) draw_update(a, st, &c, x + SIDE + 1 + 28, y + 64, w - SIDE - 1 - 56, h - 64);
+    else if (st->sec == S_ANIMATIONS) draw_anims(st, &c, x + SIDE + 1, y, w - SIDE - 1);
     else draw_section(a, st, &c, x + SIDE + 1, y, w - SIDE - 1);
 }
 
 static void s_init(uiapp_t *a, const char *arg)
 {
     set_t *st = a->st;
-    st->sec = arg && !strcmp(arg, "network") ? S_NETWORK : arg && !strcmp(arg, "update") ? S_UPDATE : S_APPEARANCE;
+    st->ahover = st->aprev = -1;
+    st->sec = arg && !strcmp(arg, "animations") ? S_ANIMATIONS : arg && !strcmp(arg, "network") ? S_NETWORK : arg && !strcmp(arg, "update") ? S_UPDATE : S_APPEARANCE;
 }
 
 static void s_press(uiapp_t *a, int lx, int ly, int b)
@@ -478,6 +567,12 @@ static void s_press(uiapp_t *a, int lx, int ly, int b)
     case S_NETWORK:
         if (ui_hit(lx, ly, px + pw - 110, gy + 8, 96, 28)) uihost_open("netmon", 0);
         break;
+    case S_ANIMATIONS: {
+        if (ui_hit(lx, ly, px + pw - 54, gy + 10 - st->scroll, 40, 24)) uihost_set("reduce_motion", !uihost_get("reduce_motion"));
+        int id = anim_card_at(st, a->w, lx, ly);
+        if (id >= 0) uihost_set(anim_key[id / 8], id % 8);
+        break;
+    }
     case S_APPEARANCE:
         for (int k = 0; k < ui_preset_count; k++) if (ui_hit(lx, ly, px + k * 128, gy + 16, 112, 66)) uihost_set("theme", k);
         for (int k = 0; k < uihost_user_themes(); k++) if (ui_hit(lx, ly, px + k * 118, gy + 112, 110, 26)) uihost_set("usertheme", k);
@@ -585,6 +680,7 @@ static int s_tick(uiapp_t *a)
         st->pending = 0;
         return 1;
     }
+    if (st->sec == S_ANIMATIONS && (st->ahover >= 0 || (st->aprev >= 0 && uihost_ms() - st->aprev_ms < 130))) return 1;     /* a preview is playing or fading */
     if (st->searching) {
         uint32_t half = uihost_ms() / 500;
         if (half != st->last_sec) { st->last_sec = half; return 1; }
@@ -603,9 +699,27 @@ static int s_tick(uiapp_t *a)
     return 0;
 }
 
+static void s_hover(uiapp_t *a, int x, int y)
+{
+    set_t *st = a->st;
+    int id = (x < 0 || st->sec != S_ANIMATIONS) ? -1 : anim_card_at(st, a->w, x, y);
+    if (id == st->ahover) return;
+    st->aprev = st->ahover; st->aprev_ms = uihost_ms();
+    st->ahover = id; st->ahover_ms = uihost_ms();
+    a->dirty = 1;
+}
+
 static void s_wheel(uiapp_t *a, int d)
 {
     set_t *st = a->st;
+    if (st->sec == S_ANIMATIONS) {
+        st->scroll -= d * 40;
+        int max = ANIM_CONTENT - a->h;
+        if (st->scroll > max) st->scroll = max;
+        if (st->scroll < 0) st->scroll = 0;
+        a->dirty = 1;
+        return;
+    }
     if (st->sec != S_UPDATE) return;
     st->scroll -= d * 40;
     int max = (int)st->last_sec - 300;
@@ -618,6 +732,6 @@ const uiapp_class_t app_settings = {
     "settings", "System Settings", "settings", 820, 540, 0, sizeof(set_t),
     s_init, s_draw, s_press, 0, 0, s_key, s_wheel, s_tick, 0,
     0, 0, 0,
-    0,
+    s_hover,
     0,
 };

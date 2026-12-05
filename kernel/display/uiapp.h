@@ -62,6 +62,9 @@ struct uiapp {
     char icon[24];           /* an app of the desktop's list (wm_gfx.c apps) this window stands for, when it is not its class's own: a Linux program's */
 };
 
+/* the desktop's wallpaper (sharp) copied into s at the same screen position: what a window's translucent part is made from */
+void uihost_wallpaper(gfx_surface_t *s, int x, int y, int w, int h);
+
 /* every native app, in launcher order */
 extern const uiapp_class_t *const uiapp_classes[];
 extern const int uiapp_class_count;
