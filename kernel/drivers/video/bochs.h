@@ -35,12 +35,18 @@ typedef struct {
     uint32_t fifo_size;
     uint16_t vmware_index_port;
     uint16_t vmware_value_port;
+    uint32_t caps;              /* SVGA_REG_CAPABILITIES (VMware SVGA II, which VirtualBox's VMSVGA is too) */
+    int hw_cursor;              /* the pointer is the device's own: moving it costs a few register writes, nothing is drawn */
+    int cursor_shown;
 } bochs_device_t;
 int bochs_init(bochs_device_t *dev);
 int bochs_set_mode(bochs_device_t *dev, int width, int height, int bpp);
 uint16_t bochs_get_virt_width(void);
 void bochs_put_pixel(bochs_device_t *dev, int x, int y, uint32_t color);
 void bochs_update_rect(bochs_device_t *dev, int x, int y, int width, int height);
+/* the hardware pointer (VMware SVGA II / VirtualBox VMSVGA): 0 = defined and on, -1 = the device has none (draw it yourself). argb: premultiplied, w * h pixels */
+int  bochs_cursor_define(bochs_device_t *dev, const uint32_t *argb, int w, int h, int hotx, int hoty);
+void bochs_cursor_move(bochs_device_t *dev, int x, int y);
 
 /* Turns VBE back off. Unlike hand-rolled legacy VGA mode switching
  * (CRTC/Sequencer/Graphics Controller/Attribute Controller register

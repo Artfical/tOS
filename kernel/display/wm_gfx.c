@@ -82,6 +82,7 @@ static gfx_surface_t bs;
 static int mx, my;                    /* pointer, pixels */
 static uint8_t prev_btn;
 static int cur_x = -100, cur_y = -100;    /* where the cursor is drawn on screen */
+static int hw_cursor;                     /* the display has its own pointer: it is moved, not drawn */
 static int dirty = 1;
 static int session;     /* 0 the desktop, 1 tOS Recovery (no dock, no apps but its own), 2 the login window */
 static int clock_x = -1000, clock_w;
@@ -2334,7 +2335,7 @@ static void compose(void)
 
 static void cursor_erase(void)
 {
-    if (cur_x < -50) return;
+    if (hw_cursor || cur_x < -50) return;
     for (int j = 0; j < 26; j++) {
         int y = cur_y + j;
         if (y < 0 || y >= SH) continue;
@@ -2345,6 +2346,7 @@ static void cursor_erase(void)
 
 static void cursor_draw(void)
 {
+    if (hw_cursor) { bochs_cursor_move(&vdev, mx - 1, my - 1); cur_x = -100; return; }     /* (the arrow's tip is a pixel in) */
     const gfx_image_t *c = gfx_image("cursor");
     if (!c) return;
     int ox = mx - 1, oy = my - 1;          /* the arrow's tip sits one pixel in */
@@ -3660,11 +3662,13 @@ static int alloc_buffers(int w, int h)
     return 0;
 }
 
+static void hw_cursor_setup(void);
 static int set_resolution(int w, int h)
 {
     if (w == SW && h == SH) return 0;
     int oldw = SW, oldh = SH;
     if (bochs_set_mode(&vdev, w, h, 32) != 0) return -1;
+    hw_cursor_setup();
     if (alloc_buffers(w, h) != 0) { bochs_set_mode(&vdev, oldw, oldh, 32); return -1; }
     SW = w; SH = h;
     set_wallpaper(wallpaper_choice);
@@ -3675,10 +3679,28 @@ static int set_resolution(int w, int h)
     return 0;
 }
 
+/* the pointer of a display that has one (VMware SVGA II, VirtualBox VMSVGA): made from the same picture as the drawn one */
+static void hw_cursor_setup(void)
+{
+    hw_cursor = 0;
+    const gfx_image_t *c = gfx_image("cursor");
+    if (!c || c->w * c->h > 64 * 64) return;
+    uint32_t *argb = malloc((size_t)c->w * c->h * 4);
+    if (!argb) return;
+    for (int i = 0; i < c->w * c->h; i++) {
+        const uint8_t *p = c->rgba + i * 4;
+        uint32_t a = p[3];
+        argb[i] = (a << 24) | ((uint32_t)(p[0] * a / 255) << 16) | ((uint32_t)(p[1] * a / 255) << 8) | (uint32_t)(p[2] * a / 255);   /* premultiplied */
+    }
+    if (bochs_cursor_define(&vdev, argb, c->w, c->h, 1, 1) == 0) { hw_cursor = 1; klog_write("gfx: the pointer is the display's own (hardware cursor)\n"); }
+    free(argb);
+}
+
 void wm_gfx_restore_mode(void)
 {
     present_invalidate();                       /* another program had the display: send all of it again */
     bochs_set_mode(&vdev, SW, SH, 32);
+    hw_cursor_setup();
     mouse_set_pixel_mode(SW, SH);
     dirty = 1;
 }
@@ -3694,6 +3716,7 @@ int wm_gfx_init(void)
     if (alloc_buffers(SW, SH) != 0) return -1;
     if (bochs_set_mode(&vdev, SW, SH, 32) != 0) return -1;
     lfb = (uint32_t *)P2V(vdev.lfb);
+    hw_cursor_setup();
     bootsplash_handoff();
     load_user_desktop();
     mouse_set_pixel_mode(SW, SH);
