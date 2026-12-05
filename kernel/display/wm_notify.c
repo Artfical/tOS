@@ -1,3 +1,5 @@
+#include "ds.h"
+#include "ds_glass.h"
 #include "wm_notify.h"
 #include "uiapp.h"
 #include "string.h"
@@ -194,37 +196,37 @@ static void draw_card(gfx_surface_t *s, notif_t *n, int x, int y, int w, int alp
     int h = card_height(n, w);
     n->bx = x; n->by = y; n->bw = w; n->bh = h; n->on_screen = 1;
     gfx_shadow(s, x, y, w, h, 150);
-    gfx_rrect(s, x, y, w, h, 16, ui_theme.dark ? 0x2C2D33 : 0xF6F6F8, alpha_bg);
-    gfx_rrect_outline(s, x, y, w, h, 16, ui_theme.dark ? 0xFFFFFF : 0x000000, ui_theme.dark ? 36 : 22);
+    (void)alpha_bg;
+    { ds_glass_t g = ds_glass_look(DS_GLASS_CLEAR); g.elevation = DS_E_FLAT; ds_glass_shape_t sh = ds_glass_rect(x, y, w, h, 16); ds_glass_draw(s, &sh, &g); }
     const gfx_image_t *im = icon_of(n);
     if (im) gfx_blit_scaled(s, im, x + 14, y + 14, 38, 38, 255);
     char lab[32], t[16];
     app_label(n, lab);
     when(n, t);
-    gfx_text(s, &ui_font_small, x + 64, y + 11, lab, ui_theme.dim, 255);
+    gfx_text(s, &ui_font_small, x + 64, y + 11, lab, 0xC8CAD2, 255);
     int tw = gfx_text_width(&ui_font_small, t);
-    gfx_text(s, &ui_font_small, x + w - 36 - tw, y + 11, t, ui_theme.dim, 255);
+    gfx_text(s, &ui_font_small, x + w - 36 - tw, y + 11, t, 0xC8CAD2, 255);
     /* the close button */
     gfx_circle(s, x + w - 18, y + 18, 9, ui_theme.dark ? 0x45464E : 0xE2E2E6, 255);
     const gfx_image_t *xg = gfx_image("glyph_x");
-    if (xg) gfx_blit_tinted(s, xg, x + w - 26, y + 10, ui_theme.dim, 255);
-    ui_text_fit(s, &ui_font_medium, x + 64, y + 30, w - 64 - 12, n->title, ui_theme.text);
+    if (xg) gfx_blit_tinted(s, xg, x + w - 26, y + 10, 0xC8CAD2, 255);
+    ui_text_fit(s, &ui_font_medium, x + 64, y + 30, w - 64 - 12, n->title, 0xF5F5F7);
     char l[2][96];
     int nl = n->body[0] ? wrap(&ui_font_regular, n->body, w - 72, l) : 0;
-    for (int i = 0; i < nl; i++) gfx_text(s, &ui_font_regular, x + 64, y + 50 + i * 18, l[i], ui_theme.text, 220);
+    for (int i = 0; i < nl; i++) gfx_text(s, &ui_font_regular, x + 64, y + 50 + i * 18, l[i], 0xF5F5F7, 220);
     if (n->act[0][0] && !n->result) {
         int na = n->act[1][0] ? 2 : 1, by = y + h - 40, bw = (w - 64 - 14 - (na - 1) * 8) / na;
         for (int i = 0; i < na; i++) {
             int bx = x + 64 + i * (bw + 8);
-            gfx_rrect(s, bx, by, bw, 28, 8, i == 0 ? UI_ACCENT : (ui_theme.dark ? 0x45464E : 0xE4E4E8), 255);
-            gfx_text_center(s, &ui_font_medium, bx, by + 6, bw, n->act[i], i == 0 ? 0xFFFFFF : ui_theme.text, 255);
+            gfx_rrect(s, bx, by, bw, 28, 8, i == 0 ? UI_ACCENT : 0x5A5D68, 255);
+            gfx_text_center(s, &ui_font_medium, bx, by + 6, bw, n->act[i], i == 0 ? 0xFFFFFF : 0xF5F5F7, 255);
         }
     }
 }
 
 static void switch_draw(gfx_surface_t *s, int x, int y, int on)
 {
-    gfx_rrect(s, x, y, 38, 22, 11, on ? 0x5E5CE6 : (ui_theme.dark ? 0x55565E : 0xD4D4D8), 255);
+    gfx_rrect(s, x, y, 38, 22, 11, on ? 0x5E5CE6 : 0x5A5D68, 255);
     gfx_circle(s, on ? x + 27 : x + 11, y + 11, 9, 0xFFFFFF, 255);
 }
 
@@ -238,8 +240,7 @@ static void draw_center(gfx_surface_t *s, int sw, int sh, int topbar_h)
     int slide = dt < SLIDE_MS ? (int)((CENTER_W + 20) * (SLIDE_MS - dt) / SLIDE_MS) : 0;
     c_w = CENTER_W; c_x = sw - CENTER_W - 10 + slide; c_y = topbar_h + 8; c_h = sh - topbar_h - 16;
     gfx_shadow(s, c_x, c_y, c_w, c_h, 160);
-    gfx_rrect(s, c_x, c_y, c_w, c_h, 18, ui_theme.dark ? 0x1E1F24 : 0xECECF0, 236);
-    gfx_rrect_outline(s, c_x, c_y, c_w, c_h, 18, ui_theme.dark ? 0xFFFFFF : 0x000000, 26);
+    { ds_glass_t g = ds_glass_look(DS_GLASS_CLEAR); g.elevation = DS_E_FLAT; ds_glass_shape_t sh = ds_glass_rect(c_x, c_y, c_w, c_h, 18); ds_glass_draw(s, &sh, &g); }
 
     cmos_time_t t;
     cmos_get_time(&t);
@@ -252,17 +253,17 @@ static void draw_center(gfx_surface_t *s, int sw, int sh, int topbar_h)
     char d2[4] = { 0 };
     if (t.day >= 10) { d2[0] = (char)('0' + t.day / 10); d2[1] = (char)('0' + t.day % 10); } else d2[0] = (char)('0' + t.day);
     strcat(date, d2);
-    gfx_text(s, &ui_font_title, c_x + 20, c_y + 16, wdays[wd], ui_theme.text, 255);
-    gfx_text(s, &ui_font_regular, c_x + 20, c_y + 46, date, ui_theme.dim, 255);
+    gfx_text(s, &ui_font_title, c_x + 20, c_y + 16, wdays[wd], 0xF5F5F7, 255);
+    gfx_text(s, &ui_font_regular, c_x + 20, c_y + 46, date, 0xC8CAD2, 255);
 
     /* Do Not Disturb */
     int y = c_y + 76;
-    gfx_rrect(s, c_x + 12, y, c_w - 24, 58, 14, ui_theme.dark ? 0x2C2D33 : 0xFFFFFF, 255);
-    gfx_circle(s, c_x + 40, y + 29, 16, dnd ? 0x5E5CE6 : (ui_theme.dark ? 0x45464E : 0xE4E4E8), 255);
+    gfx_rrect(s, c_x + 12, y, c_w - 24, 58, 14, 0x4A4C56, 255);
+    gfx_circle(s, c_x + 40, y + 29, 16, dnd ? 0x5E5CE6 : 0x5A5D68, 255);
     const gfx_image_t *moon = gfx_image("glyph_moon");
-    if (moon) gfx_blit_tinted(s, moon, c_x + 32, y + 21, dnd ? 0xFFFFFF : ui_theme.text, 255);
-    gfx_text(s, &ui_font_medium, c_x + 66, y + 12, "Do Not Disturb", ui_theme.text, 255);
-    gfx_text(s, &ui_font_small, c_x + 66, y + 32, dnd ? "On \xE2\x80\x94 banners are silenced" : "Off", ui_theme.dim, 255);
+    if (moon) gfx_blit_tinted(s, moon, c_x + 32, y + 21, dnd ? 0xFFFFFF : 0xF5F5F7, 255);
+    gfx_text(s, &ui_font_medium, c_x + 66, y + 12, "Do Not Disturb", 0xF5F5F7, 255);
+    gfx_text(s, &ui_font_small, c_x + 66, y + 32, dnd ? "On \xE2\x80\x94 banners are silenced" : "Off", 0xC8CAD2, 255);
     dnd_x = c_x + c_w - 24 - 46; dnd_y = y + 18;
     switch_draw(s, dnd_x, dnd_y, dnd);
 
@@ -273,28 +274,28 @@ static void draw_center(gfx_surface_t *s, int sw, int sh, int topbar_h)
         int on = k == 0 ? ui_theme.dark : sound_get_enabled();
         int bx = c_x + 12 + k * (qs_w + 10);
         qs_x[k] = bx;
-        gfx_rrect(s, bx, y, qs_w, qs_h, 14, on ? ui_theme.select : (ui_theme.dark ? 0x2C2D33 : 0xFFFFFF), 255);
+        gfx_rrect(s, bx, y, qs_w, qs_h, 14, on ? ui_theme.select : 0x5A5D68, 255);
         const gfx_image_t *ic = gfx_image(k == 0 ? "icon20_settings" : "glyph_volume-2");
-        if (ic) gfx_blit_tinted(s, ic, bx + 14, y + 14, on ? ui_theme.text : ui_theme.dim, 255);
-        gfx_text(s, &ui_font_small, bx + 14, y + 38, k == 0 ? (on ? "Dark" : "Light") : (on ? "Sound on" : "Muted"), ui_theme.text, 255);
+        if (ic) gfx_blit_tinted(s, ic, bx + 14, y + 14, on ? 0xF5F5F7 : 0xC8CAD2, 255);
+        gfx_text(s, &ui_font_small, bx + 14, y + 38, k == 0 ? (on ? "Dark" : "Light") : (on ? "Sound on" : "Muted"), 0xF5F5F7, 255);
     }
     y += qs_h + 22;
 
     /* the notifications, newest first */
     int count = 0;
     for (int i = 0; i < NMAX; i++) if (ns[i].used && !ns[i].gone) count++;
-    gfx_text(s, &ui_font_medium, c_x + 20, y, "Notifications", ui_theme.text, 255);
+    gfx_text(s, &ui_font_medium, c_x + 20, y, "Notifications", 0xF5F5F7, 255);
     clear_x = clear_y = -1000;
     if (count) {
         int tw = gfx_text_width(&ui_font_small, "Clear all");
         clear_x = c_x + c_w - 20 - tw - 16; clear_y = y - 3;
         gfx_rrect(s, clear_x, clear_y, tw + 16, 22, 11, ui_theme.dark ? 0x3A3B42 : 0xDCDCE2, 255);
-        gfx_text(s, &ui_font_small, clear_x + 8, clear_y + 3, "Clear all", ui_theme.text, 255);
+        gfx_text(s, &ui_font_small, clear_x + 8, clear_y + 3, "Clear all", 0xF5F5F7, 255);
     }
     y += 30;
     for (int i = 0; i < NMAX; i++) ns[i].on_screen = 0;
     if (!count) {
-        gfx_text_center(s, &ui_font_regular, c_x, y + 60, c_w, "No Notifications", ui_theme.dim, 255);
+        gfx_text_center(s, &ui_font_regular, c_x, y + 60, c_w, "No Notifications", 0xC8CAD2, 255);
         return;
     }
     int shown = 0, left = 0;
@@ -318,7 +319,7 @@ static void draw_center(gfx_surface_t *s, int sw, int sh, int topbar_h)
         while (ro) d[o++] = r[--ro];
         d[o] = 0;
         strcat(m, d); strcat(m, " more");
-        gfx_text_center(s, &ui_font_small, c_x, c_y + c_h - 24, c_w, m, ui_theme.dim, 255);
+        gfx_text_center(s, &ui_font_small, c_x, c_y + c_h - 24, c_w, m, 0xC8CAD2, 255);
     }
     (void)shown;
 }

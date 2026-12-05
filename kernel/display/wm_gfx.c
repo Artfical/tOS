@@ -618,6 +618,27 @@ static void glass(int x, int y, int w, int h, int r, uint32_t tint, int tint_alp
     ds_glass_draw(&gs, &sh, &g);
 }
 
+/* Text on glass: the Clear look darkens what is behind it, so everything written on a glass panel is light, in both themes. */
+#define P_TEXT 0xF5F5F7
+#define P_DIM  0xC8CAD2
+
+/* A panel of Clear glass anywhere on the desktop (a menu, Spotlight, the window switcher, a sheet, a tooltip). p: how far it has come in, 0..1024:
+ * while it comes in it is mixed with what was there before. */
+static void glass_panel(int x, int y, int w, int h, int r, int p)
+{
+    ds_glass_t g = ds_glass_look(DS_GLASS_CLEAR);
+    g.elevation = DS_E_FLAT;
+    ds_glass_shape_t sh = ds_glass_rect(x, y, w, h, r);
+    if (p >= 1024) { ds_glass_draw(&bs, &sh, &g); return; }
+    if (p <= 0) return;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > SW ? SW : x + w, y1 = y + h > SH ? SH : y + h;
+    for (int j = y0; j < y1; j++) memcpy(scratch + j * SW + x0, back + j * SW + x0, (size_t)(x1 - x0) * 4);
+    ds_glass_draw(&bs, &sh, &g);
+    int a = p * 255 >> 10;
+    for (int j = y0; j < y1; j++)
+        for (int i = x0; i < x1; i++) back[j * SW + i] = gfx_mix(scratch[j * SW + i], back[j * SW + i], a);
+}
+
 void uihost_wallpaper(gfx_surface_t *s, int x, int y, int w, int h)
 {
     if (!wall) return;
@@ -753,15 +774,19 @@ static void draw_window_g(window_t *w)
         return;
     }
     /* title bar */
-    gfx_rrect(&bs, x, y, ww, TITLE_H + RADIUS, RADIUS, active ? C_TITLE_ON : C_TITLE_OFF, 255);
-    gfx_hline(&bs, x + RADIUS, y, ww - 2 * RADIUS, 0xFFFFFF, 26);              /* top highlight */
+    {                                                                         /* the title bar is Clear glass over what is behind the window */
+        ds_glass_t g = ds_glass_look(DS_GLASS_CLEAR);
+        g.elevation = DS_E_FLAT;
+        ds_glass_shape_t sh = ds_glass_rect(x, y, ww, TITLE_H + RADIUS, RADIUS);
+        ds_glass_draw(&bs, &sh, &g);
+    }
     traffic_lights(x, y, active, hover);
     const app_t *a = app_for_window(w);
     int tw = gfx_text_width(&ui_font_medium, w->title);
     int tx = x + (ww - tw) / 2;
     if (tx < x + 80) tx = x + 80;
     if (a) gfx_blit(&bs, icon(a->icon, 0), tx - 26, y + (TITLE_H - 20) / 2, 255);
-    ui_text_fit(&bs, &ui_font_medium, tx, y + 8, x + ww - 12 - tx, w->title, active ? ui_theme.title_text : C_TEXT_DIM);
+    ui_text_fit(&bs, &ui_font_medium, tx, y + 8, x + ww - 12 - tx, w->title, active ? P_TEXT : P_DIM);
 
     /* content */
     gfx_clip(&bs, x, y + TITLE_H, ww, hh - TITLE_H);
@@ -1002,8 +1027,8 @@ static void draw_dock(void)
         int lx = dock[hover_dock].x + dock[hover_dock].size / 2 - (tw + 20) / 2;
         int ly = dock_y - 40;
         gfx_shadow(&bs, lx, ly, tw + 20, 26, 120);
-        gfx_rrect(&bs, lx, ly, tw + 20, 26, 8, C_MENU_BG, 240);
-        gfx_text(&bs, &ui_font_regular, lx + 10, ly + 5, label, C_TEXT, 255);
+        glass_panel(lx, ly, tw + 20, 26, 8, 1024);
+        gfx_text(&bs, &ui_font_regular, lx + 10, ly + 5, label, P_TEXT, 255);
     }
 }
 
@@ -1026,14 +1051,13 @@ static void draw_menu(void)
         menu_y -= 6 * (1024 - e) >> 10;
     }
     gfx_shadow(&bs, menu_x, menu_y, menu_w, h, 200);
-    gfx_rrect(&bs, menu_x, menu_y, menu_w, h, 9, C_MENU_BG, 245);
-    gfx_rrect_outline(&bs, menu_x, menu_y, menu_w, h, 9, ui_theme.dark ? 0xFFFFFF : 0x000000, 34);
+    glass_panel(menu_x, menu_y, menu_w, h, 9, 1024);
     int iy = menu_y + 4;
     for (int i = 0; i < menu_count; i++) {
         int hot = i == hover_menu && !menu_items[i].disabled;
         if (hot) gfx_rrect(&bs, menu_x + 5, iy, menu_w - 10, ITEM_H, 6, C_ACCENT, 255);
         gfx_clip(&bs, menu_x, iy, menu_w - 12, ITEM_H);
-        gfx_text(&bs, &ui_font_regular, menu_x + 16, iy + 5, menu_items[i].label, hot ? 0xFFFFFF : C_TEXT, menu_items[i].disabled ? 100 : 255);
+        gfx_text(&bs, &ui_font_regular, menu_x + 16, iy + 5, menu_items[i].label, hot ? 0xFFFFFF : P_TEXT, menu_items[i].disabled ? 100 : 255);
         gfx_unclip(&bs);
         iy += ITEM_H;
         if (menu_items[i].sep_after) {
@@ -1325,11 +1349,7 @@ static void draw_sheet(void)
     int x, y;
     sheet_rect(&x, &y);
     gfx_shadow(&bs, x, y, SHEET_W, SHEET_H, 255);
-    gfx_rrect(&bs, x, y, SHEET_W, SHEET_H, 10, 0xECECEC, 255);
-    gfx_rrect(&bs, x, y, SHEET_W, 22, 10, 0xDCDCDC, 255);              /* the title strip */
-    gfx_fill(&bs, x, y + 12, SHEET_W, 10, 0xDCDCDC);
-    gfx_hline(&bs, x, y + 22, SHEET_W, 0xBDBDBD, 255);
-    gfx_rrect_outline(&bs, x, y, SHEET_W, SHEET_H, 10, 0x000000, 60);
+    glass_panel(x, y, SHEET_W, SHEET_H, 12, 1024);
     /* padlock, with the app's icon in its lower right corner */
     gfx_blit(&bs, gfx_image("padlock"), x + 26, y + 40, 255);
     char key[32] = "icon48_";
@@ -1354,7 +1374,7 @@ static void draw_sheet(void)
         strcat(trial, word);
         if (lo && gfx_text_width(&ui_font_medium, trial) > maxw) {
             line[lo] = 0;
-            gfx_text(&bs, &ui_font_medium, tx, ty, line, 0x1D1D1F, 255);
+            gfx_text(&bs, &ui_font_medium, tx, ty, line, P_TEXT, 255);
             ty += 20;
             lo = 0;
             strcpy(line, word); lo = wl;
@@ -1362,10 +1382,10 @@ static void draw_sheet(void)
         p2 = *wend ? wend + 1 : wend;
     }
     line[lo] = 0;
-    gfx_text(&bs, &ui_font_medium, tx, ty, line, 0x1D1D1F, 255);
+    gfx_text(&bs, &ui_font_medium, tx, ty, line, P_TEXT, 255);
     /* fields */
-    gfx_text(&bs, &ui_font_regular, x + SH_FIELD_X - 8 - gfx_text_width(&ui_font_regular, "Username:"), y + SH_USER_Y + 4, "Username:", 0x1D1D1F, 255);
-    gfx_text(&bs, &ui_font_regular, x + SH_FIELD_X - 8 - gfx_text_width(&ui_font_regular, "Password:"), y + SH_PASS_Y + 4, "Password:", 0x1D1D1F, 255);
+    gfx_text(&bs, &ui_font_regular, x + SH_FIELD_X - 8 - gfx_text_width(&ui_font_regular, "Username:"), y + SH_USER_Y + 4, "Username:", P_TEXT, 255);
+    gfx_text(&bs, &ui_font_regular, x + SH_FIELD_X - 8 - gfx_text_width(&ui_font_regular, "Password:"), y + SH_PASS_Y + 4, "Password:", P_TEXT, 255);
     gfx_fill(&bs, x + SH_FIELD_X, y + SH_USER_Y, SH_FIELD_W, 24, 0xFFFFFF);
     gfx_rrect_outline(&bs, x + SH_FIELD_X, y + SH_USER_Y, SH_FIELD_W, 24, 0, 0xB8B8B8, 255);
     gfx_text(&bs, &ui_font_regular, x + SH_FIELD_X + 6, y + SH_USER_Y + 4, sheet.user, 0x1D1D1F, 255);
@@ -2805,10 +2825,10 @@ static void draw_spot(void)
     gfx_fill_alpha(&bs, 0, 0, SW, SH, 0x000000, 80 * p >> 10);
     int w = SPOT_W, h = spot_height(), x = (SW - w) / 2, y = 130 - ((1024 - p) * 14 >> 10);
     gfx_shadow(&bs, x, y, w, h, 170 * p >> 10);
-    gfx_rrect(&bs, x, y, w, h, 16, C_MENU_BG, 245 * p >> 10);
-    gfx_blit_tinted(&bs, gfx_image("glyph_search"), x + 22, y + 20, C_TEXT_DIM, 230);
-    if (spot.len) gfx_text(&bs, &ui_font_title, x + 58, y + 14, spot.q, C_TEXT, 255);
-    else gfx_text(&bs, &ui_font_title, x + 58, y + 14, "Search apps, files and settings", C_TEXT_DIM, 200);
+    glass_panel(x, y, w, h, 16, p);
+    gfx_blit_tinted(&bs, gfx_image("glyph_search"), x + 22, y + 20, P_DIM, 230);
+    if (spot.len) gfx_text(&bs, &ui_font_title, x + 58, y + 14, spot.q, P_TEXT, 255);
+    else gfx_text(&bs, &ui_font_title, x + 58, y + 14, "Search apps, files and settings", P_DIM, 200);
     if ((debugmon_uptime_ms() / 500) % 2 == 0) gfx_fill_alpha(&bs, x + 58 + gfx_text_width(&ui_font_title, spot.q) + 2, y + 18, 2, 24, C_ACCENT, 255);
     if (!spot.n) return;
     gfx_fill_alpha(&bs, x + 14, y + 61, w - 28, 1, 0x808080, 70);
@@ -2818,9 +2838,9 @@ static void draw_spot(void)
         if (sel) gfx_rrect(&bs, x + 8, ry, w - 16, 42, 10, C_ACCENT, 255);
         const gfx_image_t *ic = spot.r[i].kind == 0 ? icon(spot.r[i].app->icon, 1) : gfx_image(spot.r[i].kind == 2 ? "icon48_settings" : spot.r[i].sub[0] == 'F' && spot.r[i].sub[1] == 'o' ? "doc64_folder" : "doc64_generic");
         gfx_blit_scaled(&bs, ic, x + 20, ry + 7, 28, 28, 255);
-        gfx_text(&bs, &ui_font_regular, x + 62, ry + 10, spot.r[i].title, sel ? 0xFFFFFF : C_TEXT, 255);
+        gfx_text(&bs, &ui_font_regular, x + 62, ry + 10, spot.r[i].title, sel ? 0xFFFFFF : P_TEXT, 255);
         int sw_ = gfx_text_width(&ui_font_small, spot.r[i].sub);
-        gfx_text(&bs, &ui_font_small, x + w - 28 - sw_, ry + 14, spot.r[i].sub, sel ? 0xFFFFFF : C_TEXT_DIM, 220);
+        gfx_text(&bs, &ui_font_small, x + w - 28 - sw_, ry + 14, spot.r[i].sub, sel ? 0xFFFFFF : P_DIM, 220);
     }
 }
 
@@ -2858,7 +2878,7 @@ static void draw_at(void)
     if (cw > 190) cw = 190;
     int ch = cw * 62 / 100 + 54, pw = n * (cw + 14) + 14, x0 = (SW - pw) / 2, y0 = (SH - ch) / 2 - 20 + ((1024 - p) * 10 >> 10);
     gfx_shadow(&bs, x0, y0, pw, ch + 28, 170 * p >> 10);
-    gfx_rrect(&bs, x0, y0, pw, ch + 28, 20, C_MENU_BG, 240 * p >> 10);
+    glass_panel(x0, y0, pw, ch + 28, 20, p);
     for (int i = 0; i < n; i++) {
         mc_item_t *it = &at.it[i];
         int x = x0 + 14 + i * (cw + 14), y = y0 + 14;
@@ -2871,7 +2891,7 @@ static void draw_at(void)
         mc_blit(it, x + (cw - tw) / 2, y + 8 + (ah - th) / 2, tw, th);
         const app_t *a = app_for_window(it->win);
         if (a) gfx_blit_scaled(&bs, icon(a->icon, 1), x + 6, y + ch - 36, 24, 24, 255);
-        ui_text_fit(&bs, &ui_font_small, x + 36, y + ch - 33, cw - 42, it->win->title, C_TEXT);
+        ui_text_fit(&bs, &ui_font_small, x + 36, y + ch - 33, cw - 42, it->win->title, P_TEXT);
     }
 }
 
