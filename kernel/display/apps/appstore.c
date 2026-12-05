@@ -64,7 +64,7 @@ typedef struct {
     /* motion */
     ds_anim_t pill, pillb;           /* the sidebar's selection: its top and its bottom, in px (Q16) */
     int hero_press;                  /* the featured card is held (or is springing back from it) */
-    int fake, fake_t;                /* a pretend install (key g) on app `fake`: for recording the Get button without a network */
+    int fake, fake_t, fake_done, fake_done_t;                /* a pretend install (key g) on app `fake`: for recording the Get button without a network */
     ds_anim_t ring[TPKG_GUI_MAX];    /* each Get: 0 = a capsule, 1 = a ring */
     ds_anim_t psx, psy;              /* what is being pressed: its scale (Q16) */
     int trans_on, trans_prog;        /* a page change: 0..65536 over 220 ms */
@@ -222,7 +222,7 @@ static void get_button(as_t *st, gfx_surface_t *c, int xr, int yc, const tpkg_ap
     if (pressed && !mode_prom && !on_dark) tok_fill(c, x0, y0, w, h, r, DS_C_FILL_PRESSED);
     reg(st, xr - bw, yc - bh / 2, bw, bh, H_GET + idx);
     const tpkg_job_t *jb = tpkg_gui_job();
-    int pctv = st->fake == idx ? st->fake_t * 100 / 1200 : working_on(jb, ap) ? jb->pct : 0;
+    int pctv = st->fake == idx ? ((st->fake_t - 150) * 100 / 1200 < 0 ? 0 : (st->fake_t - 150) * 100 / 1200) : working_on(jb, ap) ? jb->pct : 0;
     if (var_get == 1 && t > 0) {                                              /* fill: the capsule fills with colour from the left as it goes */
         gfx_surface_t cc = *c;
         int fw = pctv > 0 ? w * pctv / 100 : 0, fx = x0;
@@ -231,11 +231,11 @@ static void get_button(as_t *st, gfx_surface_t *c, int xr, int yc, const tpkg_ap
         gfx_rrect(&cc, x0, y0, w, h, r, mode_prom ? 0xFFFFFF : ds_color(DS_C_ACCENT), mode_prom ? 90 : 255 * t / DS_Q);
     }
     if (var_get == 1) {
-        const char *l = t > DS_Q / 2 ? "Installing" : button_label(ap);
+        const char *l = t > DS_Q / 2 ? "Installing" : st->fake_done == idx ? "Open" : button_label(ap);
         uint32_t tc = t > DS_Q / 2 ? (mode_prom || on_dark ? 0xFFFFFF : ds_color(DS_C_LABEL)) : mode_prom ? ds_color(DS_C_ON_ACCENT) : on_dark ? 0xFFFFFF : ds_color(DS_C_ACCENT);
         gfx_text_center(c, &ui_font_medium, x0, y0 + (h - 17) / 2, w, l, tc, 255);
     } else if (t < DS_Q / 2 || var_get == 2) {
-        const char *l = button_label(ap);
+        const char *l = st->fake_done == idx ? "Open" : button_label(ap);
         uint32_t tc = mode_prom ? ds_color(DS_C_ON_ACCENT) : on_dark ? 0xFFFFFF : ds_color(DS_C_ACCENT);
         int la = var_get == 2 ? 255 - 255 * t / DS_Q : (t * 2 > DS_Q ? 0 : 255 - 255 * t * 2 / DS_Q);
         if (la > 0) gfx_text_center(c, &ui_font_medium, x0, y0 + (h - 17) / 2, w, l, tc, la);
@@ -839,7 +839,7 @@ static void as_key(uiapp_t *a, int k)
     else if (k == 'b') var_get = (var_get + 1) % 3;
     else if (k == 'x') var_side = (var_side + 1) % 3;
     else if (k == 'h') var_hero = (var_hero + 1) % 3;
-    else if (k == 'g') { const tpkg_app_t *ap; int n = tpkg_gui_apps(&ap); st->fake = -1; for (int i = 0; i < n; i++) if (!ap[i].installed) { st->fake = i; st->fake_t = 0; break; } }
+    else if (k == 'g') { const tpkg_app_t *ap; int n = tpkg_gui_apps(&ap); st->fake = -1; for (int i = 0; i < n; i++) if (!ap[i].installed) { st->fake = i; st->fake_t = -400; st->fake_done = -1; break; } }
     else if (k == 'c') { st->capture ^= 1; st->vstep = 0; st->vt = 0; st->vacc = 0; }
     else if (k == 'n' && st->capture) { st->vacc += 1000; st->vstep = st->vacc / 60; st->vacc %= 60; }
     else if (k == UI_KEY_ESC && st->sel >= 0) { st->sel = -1; shots_free(st); go(st); }
@@ -882,7 +882,18 @@ static int as_tick(uiapp_t *a)
     for (int i = 0; i < TPKG_GUI_SHOTS; i++) if (st->sstate[i] == 1) redraw = 1;
 
     if (!dt) return redraw;
-    if (st->fake >= 0) { st->fake_t += dt; if (st->fake_t >= 1200) { st->fake = -1; st->fake_t = 0; } redraw = 1; }
+    if (st->fake >= 0) {                                  /* a pretend install: wait 0.4 s, press 0.15 s, work 1.2 s, then say Open for 0.9 s */
+        st->fake_t += dt;
+        if (st->fake_t >= 0 && st->fake_t < 150 && st->pressid != H_GET + st->fake) {
+            st->pressid = H_GET + st->fake;
+            ds_anim_to(&st->psx, 67600); ds_anim_to(&st->psy, 62300);
+        } else if (st->fake_t >= 150 && st->pressid == H_GET + st->fake) {
+            st->pressid = -1; ds_anim_to(&st->psx, DS_Q); ds_anim_to(&st->psy, DS_Q);
+        }
+        if (st->fake_t >= 1350) { st->fake_done = st->fake; st->fake_done_t = 0; st->fake = -1; st->fake_t = 0; }
+        redraw = 1;
+    }
+    if (st->fake_done >= 0) { st->fake_done_t += dt; if (st->fake_done_t >= 900) st->fake_done = -1; redraw = 1; }
     /* motion */
     const tpkg_app_t *apps;
     int n = tpkg_gui_apps(&apps);
@@ -899,7 +910,7 @@ static int as_tick(uiapp_t *a)
     } else { ds_anim_step(&st->pill, snappy, dt); ds_anim_step(&st->pillb, snappy, dt); }
     if (!ds_anim_done(&st->pill) || !ds_anim_done(&st->pillb)) redraw = 1;
     for (int i = 0; i < n && i < TPKG_GUI_MAX; i++) {
-        int on = working_on(j, &apps[i]) || (st->auth_op && !strcmp(st->auth_name, apps[i].name)) || st->fake == i;
+        int on = working_on(j, &apps[i]) || (st->auth_op && !strcmp(st->auth_name, apps[i].name)) || (st->fake == i && st->fake_t >= 150);
         ds_anim_to(&st->ring[i], on ? DS_Q : 0);
         if (ds_prefs.reduce_motion) ds_anim_set(&st->ring[i], on ? DS_Q : 0); else ds_anim_step(&st->ring[i], bouncy, dt);
         if (!ds_anim_done(&st->ring[i])) redraw = 1;
@@ -924,7 +935,7 @@ static void as_init(uiapp_t *a, const char *arg)
     st->hover = -1; st->pressid = -1;
     st->shown_state = tpkg_gui_job()->state;
     ds_anim_set(&st->pill, NAV_Y0 * DS_Q); ds_anim_set(&st->pillb, (NAV_Y0 + 32) * DS_Q);
-    st->fake = -1;
+    st->fake = -1; st->fake_done = -1;
     ds_anim_set(&st->psx, DS_Q); ds_anim_set(&st->psy, DS_Q);
     for (int i = 0; i < TPKG_GUI_MAX; i++) ds_anim_set(&st->ring[i], 0);
 }
@@ -938,7 +949,7 @@ static void as_close(uiapp_t *a)
 }
 
 const uiapp_class_t app_appstore = {
-    "appstore", "App Store", "appstore", 1000, 640, 1, sizeof(as_t),
+    "appstore", "App Store", "appstore", 1000, 560, 1, sizeof(as_t),
     as_init, as_draw, as_press, as_drag, as_release, as_key, as_wheel, as_tick, as_close,
     0, 0, 0,
     as_hover,

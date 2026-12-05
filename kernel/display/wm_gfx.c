@@ -307,7 +307,11 @@ static void clamp_window(window_t *w)
     if (w->gx > SW - 80) w->gx = SW - 80;
     if (w->gy < TOPBAR_H) w->gy = TOPBAR_H;
     if (w->gy > SH - TITLE_H - DOCK_MARGIN) w->gy = SH - TITLE_H - DOCK_MARGIN;
-    /* a window stays above the Dock: it can be dragged up to it, never under it */
+    /* a window stays above the Dock: it can be dragged up to it, never under it; one too tall for the room between the top bar and the Dock gets shorter */
+    if (session == 0 && w->kind == WIN_KIND_NATIVE) {
+        int avail = dock_limit() - TOPBAR_H;
+        if (w->gh > avail) w->gh = avail;
+    }
     if (session == 0) {
         int floor = SH - DOCK_MARGIN - DOCK_H - w->gh;
         if (w->gy > floor) w->gy = floor;

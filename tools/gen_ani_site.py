@@ -74,17 +74,18 @@ def appstore_section():
            'It uses the Clear glass and the Squish press chosen in the Material Lab. Below, each animation still to be chosen, in every variant it has. Every frame is one step of 1/60 s of the app\'s own clock, as above.</p>']
     shots = [n for n, _ in APPSHOTS if os.path.exists(os.path.join(d, n + ".jpg"))]
     if shots:
-        out.append('<div class="grid">' + "".join('<figure><a href="appstore/%s.jpg"><img src="appstore/%s.jpg" width="1000" height="672" alt="%s" loading="lazy"></a><figcaption><b>%s</b></figcaption></figure>' % (n, n, t, t) for n, t in APPSHOTS if n in shots) + "</div>")
+        out.append('<div class="grid">' + "".join('<figure><a href="appstore/%s.jpg"><img src="appstore/%s.jpg" width="1280" height="720" alt="%s" loading="lazy"></a><figcaption><b>%s</b></figcaption></figure>' % (n, n, t, t) for n, t in APPSHOTS if n in shots) + "</div>")
     for gid, title, note, variants in GROUPS:
         cells = []
         for i, (vid, label) in enumerate(variants):
             f = "%s-%d" % (gid, i)
             if not os.path.exists(os.path.join(d, f + ".mp4")):
                 continue
-            cells.append('<figure><video src="appstore/%s.mp4" controls muted playsinline loop preload="metadata" width="1000" height="672"></video>'
-                         '<figcaption><b>%s</b> &mdash; %s</figcaption>%s</figure>' % (
-                             f, "ABCD"[i], label,
-                             ('<details><summary>0.25x</summary><video src="appstore/%s-slow.mp4" controls muted playsinline loop preload="none" width="1000" height="672"></video></details>' % f) if os.path.exists(os.path.join(d, f + "-slow.mp4")) else ""))
+            slow = os.path.exists(os.path.join(d, f + "-slow.mp4"))
+            cells.append('<figure><video class="auto" src="appstore/%s.mp4" controls muted playsinline loop preload="metadata" width="1280" height="720"></video>'
+                         '<figcaption><b>%s</b> &mdash; %s <span class="dim">(%s)</span></figcaption>%s</figure>' % (
+                             f + ("-slow" if slow else ""), "ABCD"[i], label, "0.25x" if slow else "1x",
+                             ('<details><summary>1x</summary><video src="appstore/%s.mp4" controls muted playsinline loop preload="none" width="1280" height="720"></video></details>' % f) if slow else ""))
         if cells:
             out.append('<h3>%s</h3><p class="note">%s</p><div class="vids">%s</div>' % (title, note, "".join(cells)))
     return "".join(out)
@@ -152,9 +153,16 @@ Where a value comes from a real site (regards.design records), the link is next 
 """ % ("".join(fig(*s) for s in SHOTS), appstore_section(), previews_section(),
        "".join("<tr><td>%s</td><td><code>%s</code></td><td>%s</td></tr>" % t for t in TOKENS),
        "".join("<li>%s</li>" % p for p in PROBLEMS))
+import re, time                          # a version on every file the page loads: the CDN keeps the old ones for an hour
+VER = str(int(time.time()))
+html = re.sub(r'((?:src|poster|href)=")([^"?:]+\.(?:mp4|jpg|js|css))"', lambda m: m.group(1) + m.group(2) + "?v=" + VER + '"', html)
 open(os.path.join(out, "index.html"), "w").write(html)
 
 open(os.path.join(out, "ani.js"), "w").write("""
+if ('IntersectionObserver' in window) {                    // the videos that are not played by the pointer play while they are on screen
+  var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) e.target.play().catch(function () {}); else e.target.pause(); }); }, { threshold: 0.5 });
+  document.querySelectorAll('video.auto').forEach(function (v) { io.observe(v); });
+}
 document.querySelectorAll('video.hv').forEach(function (v) {
   v.addEventListener('mouseenter', function () { v.play(); });
   v.addEventListener('mouseleave', function () { v.pause(); v.currentTime = 0; });
@@ -170,7 +178,7 @@ main{max-width:1040px;margin:0 auto;padding:48px 20px 80px}
 h1{font-size:40px;letter-spacing:-.02em;margin:0 0 8px}
 h2{font-size:24px;letter-spacing:-.015em;margin:48px 0 12px}
 h3{font-size:18px;margin:32px 0 6px}
-video.hv{cursor:pointer;opacity:.94;transition:opacity .15s ease-out}\nvideo.hv:hover{opacity:1}\ndetails{margin-top:6px;font-size:14px;color:var(--dim)}
+video.auto{background:#000}\n.dim{color:var(--dim)}\nvideo.hv{cursor:pointer;opacity:.94;transition:opacity .15s ease-out}\nvideo.hv:hover{opacity:1}\ndetails{margin-top:6px;font-size:14px;color:var(--dim)}
 details video{margin-top:8px}
 .sub{color:var(--dim);max-width:65ch;margin:0 0 8px}
 .note{color:var(--dim);font-size:14px;max-width:70ch}
