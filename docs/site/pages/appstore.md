@@ -30,3 +30,7 @@ Firefox ESR 153 is in the store as an app of its own: tabs, the address bar, boo
 ## For developers: what is in the store
 
 The store's list is the file `store.txt` of the package server (served at apps.artfical.com/store.txt and at update.artfical.com/pkg/api/store; the App Store tries the first, then the second): one line per app, `name|title|category|icon|command|short text|screenshots|long text`. An app is a normal tpkg package (see [Creating packages](tpkg-creating)); a line in that file makes it show up. Screenshots are plain JPEG or PNG pictures at addresses on apps.artfical.com (`/shots/<app>/`). `tools/gen_apps_site.py` builds the web page from the same list.
+
+## How the store is laid out
+
+On the left is a glass sidebar with **Search** and **Discover**, **Create**, **Work**, **Play**, **Develop**, **Categories** and **Updates**. Discover opens with a featured card and rows of apps. Click an app for its page: its developer, a **Get** button and a strip of facts (developer, category, version, size, language), previews and a description. While an app installs, **Get** turns into a progress ring, and into **Open** when it is done. Type in **Search** to find an app by its name, what it does, its category or its developer.

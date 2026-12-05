@@ -1,18 +1,20 @@
-# Sound, and Firefox stays open
+# A new look: glass, motion and a Dock you can rearrange
 
-## terminal | New
-- Sound for programs: `/dev/dsp` plays 16-bit stereo 48000 Hz through an AC97 sound card (QEMU `-device AC97`, VirtualBox's default). The `alsa-lib` package (1.2.12-2) has a plugin that makes ALSA's default device play through it, so programs that use libasound have sound. Sound cards other than AC97 (Intel HDA, most PCs) have no driver yet.
-- Firefox's own sound follows with its next build (cubeb, Mozilla's audio library, refuses ALSA because of a bug that the Firefox build now patches).
+## desktop | New
+- One glass for the whole desktop: the top bar, the Dock, menus, Spotlight, the window switcher, the password sheet, tooltips, notifications and window title bars are clear glass now: what is behind shows through, bright parts are dimmed so writing stays readable, and the edge catches the light.
+- The Dock is nearly clear, with the edge of the glass as its outline. Icons grow as the pointer comes near (smoothly, not in steps), and an icon jumps while its app starts.
+- Drag an icon in the Dock to put it in another order; drag it out and it is taken out in a puff of smoke; drop an app from the App Store on the Trash and it is deleted (after the password), while the apps that came with tOS only leave the Dock. Settings > Desktop & Dock has Reset Dock.
+- Every button gives under a press (a little wider and shorter) and springs back, in every app.
+- Two sounds of tOS's own for taking an icon out of the Dock and for the Trash (they play when the interface sounds are on: the speaker in the top bar).
+- A window that is taller than the room between the top bar and the Dock is made shorter: it no longer goes under the Dock.
 
-## firefox | Fixed
-- Firefox no longer closes itself after a few pages: every shared memory a program made (Firefox makes thousands) stayed in the kernel for good; they are given back now when nobody has them open or mapped any more. mozilla.org, Wikipedia and a search engine open one after the other.
-- Firefox's icon in the Dock and the store is the one of its own build.
+## settings | New
+- Settings > Animations: for each kind of motion (page change, selection, card press, Get button) the options side by side; point at one and a preview fades in and plays. Reduce motion makes things change with a quick fade instead of moving.
 
-## appstore | Fixed
-- Every app of the store has an icon of its own (Wine, GCC, Python, Node.js, Git and Vim); apps.artfical.com has them too, and its screenshots are the new ones.
+## appstore | New
+- The App Store is laid out like a store: a glass sidebar with Search, Discover, Create, Work, Play, Develop, Categories and Updates; a featured card; an app's page with its developer, a Get button and a strip of facts. Get turns into a progress ring while an app installs, and into Open when it is done. Searching, categories and updates work from the sidebar.
 
-## terminal | Fixed
-- Programs can map many more shared files at once (the table held 96).
-
-## terminal | Developers
-- Documentation: Sound for programs. `tools/alsa-tos/pcm_tos.c` is the ALSA plugin.
+## desktop | Developers
+- Material Lab (in the launcher) shows the glass in its looks, two drops that merge and split, and the press feedback side by side; it is the test bench of the design.
+- ani.artfical.com has a video of every animation and the previews. `tools/gen_ani_site.py` makes the site; `tools/ds_selftest.c` checks the spring and easing code on the host.
+- The MicroPython heap is 496 MB (it pays for the code the design added, so the kernel still ends where Software Update can restart into it).

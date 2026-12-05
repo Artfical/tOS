@@ -98,3 +98,7 @@ Changes take effect at once, and there is nothing to apply or restart.
 Packages are updated separately, with `sudo tpkg upgrade`: see [Packages](/tos/packages).
 
 ![A short video of Settings](video:settings.mp4)
+
+## Animations
+
+**Settings > Animations** has an option for each kind of motion: **Page change**, **Selection**, **Card press** and **Get button**. The options are side by side; point at one and a preview fades in and plays. Click one to choose it for the whole desktop. **Reduce motion** stops things moving: they change with a quick fade instead.

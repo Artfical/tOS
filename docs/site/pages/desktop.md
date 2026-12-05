@@ -103,3 +103,17 @@ The desktop starts at 1280x720. Settings, Displays lists the sizes your display 
 ## Next
 
 [The apps](/tos/apps) lists everything the desktop comes with, and [Files](/tos/files-app) explains the file manager.
+
+## Glass
+
+The top bar, the Dock, menus, Spotlight, the window switcher, the password sheet, tooltips, notifications and window title bars are made of one clear glass: what is behind them shows through, bright parts are dimmed so the writing stays readable, and the edge catches the light. **Reduce Transparency** turns glass into an opaque surface and **Increase Contrast** gives it an outline.
+
+## Rearranging the Dock
+
+- **Drag an icon** to put it in another order: a gap opens where it would land. The order is kept.
+- **Drag an icon out** of the Dock to take it out; it goes in a puff of smoke. Apps are still in the launcher.
+- **Drop an app that came from the App Store on the Trash** to delete it (tOS asks for the password). The apps that came with tOS only leave the Dock.
+- **Settings > Desktop & Dock > Reset Dock** brings back the icons you took out and the original order.
+- Icons grow as the pointer comes near, and an icon jumps while its app starts.
+
+Taking an icon out of the Dock and putting something in the Trash have sounds of their own; they play when the interface sounds are on (the speaker in the top bar).
