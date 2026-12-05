@@ -2346,7 +2346,7 @@ static void cursor_erase(void)
 
 static void cursor_draw(void)
 {
-    if (hw_cursor) { bochs_cursor_move(&vdev, mx - 1, my - 1); cur_x = -100; return; }     /* (the arrow's tip is a pixel in) */
+    if (hw_cursor) { bochs_cursor_move(&vdev, mx, my); cur_x = -100; return; }     /* the hotspot's place: the picture is drawn one pixel up and left of it */
     const gfx_image_t *c = gfx_image("cursor");
     if (!c) return;
     int ox = mx - 1, oy = my - 1;          /* the arrow's tip sits one pixel in */

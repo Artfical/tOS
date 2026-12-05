@@ -62,6 +62,8 @@ static inline void heap_irq_restore(uint64_t flags)
 static heap_header_t *heap_list = NULL;
 static int heap_corrupt_reported = 0;
 
+int memory_ready(void) { return heap_start != 0; }
+
 void memory_init(uint32_t mem_upper, uint32_t reserved_end)
 {
     total_pages = (mem_upper * 1024) / PAGE_SIZE;

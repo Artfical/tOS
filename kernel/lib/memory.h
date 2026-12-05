@@ -28,6 +28,7 @@
  * not-yet-imported data while ramfs_import_initrd() was still reading
  * from that same physical memory. Pass 0 if there's no such region. */
 void memory_init(uint32_t mem_upper, uint32_t reserved_end);
+int  memory_ready(void);            /* the heap exists (drivers started before it was set up cannot allocate) */
 void *malloc(size_t size);
 void free(void *ptr);
 void *krealloc(void *ptr, size_t size);

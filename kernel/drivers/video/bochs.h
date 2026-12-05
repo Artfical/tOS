@@ -38,6 +38,7 @@ typedef struct {
     uint32_t caps;              /* SVGA_REG_CAPABILITIES (VMware SVGA II, which VirtualBox's VMSVGA is too) */
     int hw_cursor;              /* the pointer is the device's own: moving it costs a few register writes, nothing is drawn */
     int cursor_shown;
+    int is_virtio;              /* a virtio-gpu: the pixels are memory of ours, sent to the host a rectangle at a time */
 } bochs_device_t;
 int bochs_init(bochs_device_t *dev);
 int bochs_set_mode(bochs_device_t *dev, int width, int height, int bpp);

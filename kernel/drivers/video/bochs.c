@@ -4,6 +4,8 @@
 #include "paging.h"
 #include "klog.h"
 #include "string.h"
+#include "virtio_gpu.h"
+#include "memory.h"
 
 static int dispi_marked_unusable;
 static int vmware_svga_active;
@@ -239,9 +241,10 @@ static void log_class0300_devices(void)
 
 int bochs_init(bochs_device_t *dev)
 {
-    if (dispi_marked_unusable) return -1;
+    if (dispi_marked_unusable) { klog_write("bochs: the display was marked unusable\n"); return -1; }
     vmware_svga_active = 0;
     dev->is_vmware = 0;
+    dev->is_virtio = 0;
     dev->pitch = 0;
     dev->present = 0;
     dev->lfb = 0;
@@ -251,6 +254,19 @@ int bochs_init(bochs_device_t *dev)
         if (vmware_devs[i].vendor_id != 0x15AD || vmware_devs[i].device_id != 0x0405)
             continue;
         return vmware_init(dev, &vmware_devs[i]);
+    }
+
+    pci_device_t virtio_devs[4];
+    int virtio_count = pci_find_devices(0x03, 0x00, virtio_devs, 4);
+    for (int i = 0; i < virtio_count; i++) {
+        if (virtio_devs[i].vendor_id != 0x1AF4 || virtio_devs[i].device_id != 0x1050) continue;
+        if (!memory_ready()) { klog_write("bochs: virtio-gpu seen before the heap exists\n"); continue; }
+        if (virtio_gpu_attach(&virtio_devs[i]) != 0 || !virtio_gpu_pixels()) break;     /* no modern transport: the VGA registers it has too */
+        dev->is_virtio = 1;
+        dev->present = 1;
+        dev->width = dev->height = dev->bpp = 0;
+        dev->lfb = virtio_gpu_pixels();
+        return 0;
     }
 
     bochs_write_reg(VBE_DISPI_INDEX_ID, VBE_DISPI_ID5);
@@ -302,7 +318,8 @@ int bochs_init(bochs_device_t *dev)
     pci_device_t pdevs[4];
     int n = pci_find_devices(0x03, 0x00, pdevs, 4);
     for (int i = 0; i < n; i++) {
-        int is_qemu_std = (pdevs[i].vendor_id == 0x1234 && pdevs[i].device_id == 0x1111);
+        /* QEMU's virtio-vga has the same VGA + VBE side: the boot screen uses it until the heap exists, and the desktop takes the virtio-gpu over */
+        int is_qemu_std = (pdevs[i].vendor_id == 0x1234 && pdevs[i].device_id == 0x1111) || (pdevs[i].vendor_id == 0x1AF4 && pdevs[i].device_id == 0x1050);
         int is_vbox_vga = (pdevs[i].vendor_id == 0x80EE && pdevs[i].device_id == 0xBEEF);
         int is_vmware_svga = (pdevs[i].vendor_id == 0x15AD && pdevs[i].device_id == 0x0405);
         if (is_qemu_std || is_vbox_vga || is_vmware_svga) {
@@ -339,6 +356,11 @@ int bochs_init(bochs_device_t *dev)
 
 int bochs_set_mode(bochs_device_t *dev, int width, int height, int bpp)
 {
+    if (dev->is_virtio) {
+        if (bpp != 32 || virtio_gpu_set_mode(width, height) != 0) return -1;
+        dev->width = width; dev->height = height; dev->bpp = bpp; dev->pitch = width * 4;
+        return 0;
+    }
     if (!dev->present) return -1;
     if (dev->is_vmware) {
         if (bpp != 32 || width <= 0 || height <= 0 ||
@@ -435,6 +457,11 @@ int bochs_set_mode(bochs_device_t *dev, int width, int height, int bpp)
  * and moving it afterwards is three register writes (the bypass registers), nothing in the framebuffer. */
 int bochs_cursor_define(bochs_device_t *dev, const uint32_t *argb, int w, int h, int hotx, int hoty)
 {
+    if (dev && dev->is_virtio) {
+        if (virtio_gpu_cursor_define(argb, w, h, hotx, hoty) != 0) return -1;
+        dev->hw_cursor = 1; dev->cursor_shown = 1;
+        return 0;
+    }
     if (!dev || !dev->is_vmware || !dev->fifo || w <= 0 || h <= 0) return -1;
     if (!(dev->caps & SVGA_CAP_ALPHA_CURSOR) || !(dev->caps & (SVGA_CAP_CURSOR_BYPASS | SVGA_CAP_CURSOR_BYPASS_2))) return -1;
     volatile uint32_t *fifo = (volatile uint32_t *)P2V(dev->fifo);
@@ -468,6 +495,7 @@ int bochs_cursor_define(bochs_device_t *dev, const uint32_t *argb, int w, int h,
 
 void bochs_cursor_move(bochs_device_t *dev, int x, int y)
 {
+    if (dev && dev->is_virtio) { if (dev->hw_cursor) virtio_gpu_cursor_move(x, y); return; }
     if (!dev || !dev->hw_cursor) return;
     svga_write_reg(dev, SVGA_REG_CURSOR_X, (uint32_t)x);
     svga_write_reg(dev, SVGA_REG_CURSOR_Y, (uint32_t)y);
@@ -476,6 +504,7 @@ void bochs_cursor_move(bochs_device_t *dev, int x, int y)
 
 void bochs_update_rect(bochs_device_t *dev, int x, int y, int width, int height)
 {
+    if (dev && dev->is_virtio) { virtio_gpu_flush(x, y, width, height); return; }
     svga_update(dev, x, y, width, height);
 }
 
