@@ -26,6 +26,9 @@
 #include "update.h"
 #include "ds.h"
 #include "ds_press.h"
+#include "klog.h"
+#include "fbwin.h"
+#include "tsc.h"
 #include "ds_glass.h"
 
 /*
@@ -2358,12 +2361,43 @@ static void cursor_draw(void)
     cur_x = ox; cur_y = oy;
 }
 
+/* What the screen shows now, to send only what changed: most frames of an animation change a small part of the picture, and writing the whole
+ * of it (3.5 MB) to the display memory is what costs most on a display that is not fast. */
+static uint32_t *shown;
+static uint64_t prof_compose, prof_present;
+static uint32_t prof_frames, prof_t0;
+static int shown_w, shown_h;
+static void present_invalidate(void) { shown_w = 0; }
+
 static void present(void)
 {
-    memcpy(lfb, back, (size_t)SW * SH * 4);
-    cur_x = -100;
+    if (!shown || shown_w != SW || shown_h != SH) {                       /* the first frame, or another size: all of it */
+        free(shown);
+        shown = malloc((size_t)SW * SH * 4);
+        shown_w = SW; shown_h = SH;
+        if (shown) memcpy(shown, back, (size_t)SW * SH * 4);
+        memcpy(lfb, back, (size_t)SW * SH * 4);
+        cur_x = -100;
+        cursor_draw();
+        bochs_update_rect(&vdev, 0, 0, SW, SH);
+        return;
+    }
+    cursor_erase();                                                       /* the pointer's old place gets the picture back */
+    int y0 = SH, y1 = -1;
+    for (int y = 0; y < SH; y++) {
+        uint32_t *sp = shown + (size_t)y * SW;
+        const uint32_t *bp = back + (size_t)y * SW;
+        if (memcmp(sp, bp, (size_t)SW * 4) == 0) continue;
+        memcpy(lfb + (size_t)y * SW, bp, (size_t)SW * 4);
+        memcpy(sp, bp, (size_t)SW * 4);
+        if (y < y0) y0 = y;
+        y1 = y;
+    }
+    int ox = cur_x, oy = cur_y;
     cursor_draw();
-    bochs_update_rect(&vdev, 0, 0, SW, SH);
+    if (y1 >= y0) bochs_update_rect(&vdev, 0, y0, SW, y1 - y0 + 1);
+    if (ox > -50) bochs_update_rect(&vdev, ox, oy, 26, 28);
+    bochs_update_rect(&vdev, cur_x, cur_y, 26, 28);
 }
 
 /* ------------------------------------------------------------------ animations */
@@ -3643,6 +3677,7 @@ static int set_resolution(int w, int h)
 
 void wm_gfx_restore_mode(void)
 {
+    present_invalidate();                       /* another program had the display: send all of it again */
     bochs_set_mode(&vdev, SW, SH, 32);
     mouse_set_pixel_mode(SW, SH);
     dirty = 1;
@@ -3655,6 +3690,7 @@ int wm_gfx_init(void)
     /* bochs_init maps 4 MB of the framebuffer; 1920x1080 needs 8 */
     paging_map_range(vdev.lfb, vdev.lfb, 0x1000000, PTE_PRESENT | PTE_WRITABLE);
     SW = 1280; SH = 720;                        /* the first-boot mode */
+    present_invalidate();
     if (alloc_buffers(SW, SH) != 0) return -1;
     if (bochs_set_mode(&vdev, SW, SH, 32) != 0) return -1;
     lfb = (uint32_t *)P2V(vdev.lfb);
@@ -4122,12 +4158,30 @@ void wm_gfx_tick(void)
     if (dirty && now - last_frame_ms >= frame_gap) {
         last_frame_ms = now;
         dirty = 0;
+        uint64_t c0 = tsc_read();
         compose();
+        uint64_t c1 = tsc_read();
         present();
-        /* a slow machine (a virtual one without acceleration): a frame that took long is followed by a pause three times as long,
-         * so the desktop uses a quarter of the time at most and the programs in it (an X server and its clients) get the rest */
+        uint64_t c2 = tsc_read();
+        prof_compose += c1 - c0; prof_present += c2 - c1; prof_frames++;
         uint32_t took = debugmon_uptime_ms() - now;
-        frame_gap = took * 3 > 16 ? took * 3 : 16;
+        /* frames are 16 ms apart (60 per second); a frame that took longer is followed at once by the next. Only while a Linux program (an X
+         * server and its clients) has a window is a slow frame followed by a pause, so that they get the time they need */
+        frame_gap = (fbwin_active() && took > 12) ? took * 2 : 16;
+        if (now - prof_t0 >= 2000) {                                       /* what a frame costs, in the log every two seconds while the desktop is drawing */
+            uint64_t per_us = (uint64_t)debugmon_get_tsc_per_ms() / 1000;
+            if (per_us && prof_frames) {
+                char l[200] = "gfx: "; 
+                ui_num(l + strlen(l), (int64_t)prof_frames); strcat(l, " frames, compose ");
+                ui_num(l + strlen(l), (int64_t)(prof_compose / per_us / prof_frames)); strcat(l, " us, present ");
+                ui_num(l + strlen(l), (int64_t)(prof_present / per_us / prof_frames)); strcat(l, " us, of compose the glass ");
+                ui_num(l + strlen(l), (int64_t)(ds_glass_cycles / per_us / prof_frames)); strcat(l, " us (the blur ");
+                ui_num(l + strlen(l), (int64_t)(ds_glass_blur_cycles / per_us / prof_frames)); strcat(l, " us)\n");
+                klog_write(l);
+            }
+            prof_compose = prof_present = 0; prof_frames = 0; prof_t0 = now;
+            ds_glass_cycles = ds_glass_blur_cycles = 0;
+        }
     } else if (moved) {
         int ox = cur_x, oy = cur_y;
         cursor_erase();

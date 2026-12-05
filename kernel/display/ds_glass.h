@@ -44,6 +44,8 @@ typedef struct {
 ds_glass_t ds_glass_look(ds_glass_look_t look);
 /* how bright the backdrop under the last glass drawn was (0..255): clear glass has no tint to speak of, so its label colour follows this */
 int ds_glass_last_luminance(void);
+/* time spent drawing glass (TSC cycles), and in it blurring: the desktop logs them with the cost of a frame */
+extern uint64_t ds_glass_cycles, ds_glass_blur_cycles;
 /* the same for a rectangle of the surface as it is now: ask it for the place a label sits, after the glass was drawn */
 int ds_glass_surface_luminance(const gfx_surface_t *s, int x, int y, int w, int h);
 void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_glass_t *p);

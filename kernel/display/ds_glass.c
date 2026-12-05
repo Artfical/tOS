@@ -2,6 +2,7 @@
 #include "ds.h"
 #include "memory.h"
 #include "string.h"
+#include "tsc.h"
 
 /* ── scratch ────────────────────────────────────────────────────────────────── */
 static uint32_t *buf_a, *buf_t;                      /* blur work space */
@@ -19,11 +20,13 @@ static int scratch(size_t n)
 }
 
 /* blurred backdrops kept between draws, one per place the glass is drawn */
-#define SLOTS 8
-typedef struct { uint32_t *px; size_t cap; int sx0, sy0, sw, sh, blur, sat, dim, opaque; uint32_t fill, hash; } glass_slot_t;
+#define SLOTS 24
+typedef struct { uint32_t *px; size_t cap; int sx0, sy0, sw, sh, blur, sat, dim, opaque, ds, bw, bh; uint32_t fill, hash;
+    int rvalid; uint32_t rsig; size_t rcap; uint32_t *rcol; uint8_t *rcov; } glass_slot_t;   /* rcol, rcov: the finished glass (colour and cover of each pixel), kept while nothing it depends on changes */
 static glass_slot_t slots[SLOTS];
 static int slot_next;
 static int last_lum = 128;
+uint64_t ds_glass_cycles, ds_glass_blur_cycles;
 int ds_glass_last_luminance(void) { return last_lum; }
 
 int ds_glass_surface_luminance(const gfx_surface_t *s, int x, int y, int w, int h)
@@ -194,7 +197,11 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
     if (!scratch((size_t)sw * sh)) return;
 
     /* The blurred backdrop is kept between draws: when the pixels under the shape are the same as last time (a hash of every third
-     * pixel of every third row) the blur is not done again. Blurring is nearly all of what drawing the glass costs. */
+     * pixel of every third row) the blur is not done again. It is made smaller first (every 2nd, or 4th, pixel: a blur does not need the rest)
+     * and blurred there: a quarter, or a sixteenth, of the work. */
+    uint64_t t_start = tsc_read();
+    int dsh = opaque ? 0 : blur >= 12 ? 2 : blur >= 3 ? 1 : 0, ds = 1 << dsh;
+    int bw = (sw + ds - 1) >> dsh, bh = (sh + ds - 1) >> dsh;
     uint32_t hash = 2166136261u;
     for (int y = 0; y < sh; y += 3) {
         const uint32_t *row = s->px + (size_t)(sy0 + y) * s->w + sx0;
@@ -204,32 +211,51 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
     for (int i = 0; i < SLOTS; i++)
         if (slots[i].px && slots[i].sx0 == sx0 && slots[i].sy0 == sy0 && slots[i].sw == sw && slots[i].sh == sh && slots[i].blur == blur &&
             slots[i].sat == p->sat && slots[i].dim == p->dim && slots[i].opaque == opaque && slots[i].fill == (opaque ? ds_color(DS_C_SURFACE) : 0)) { sl = &slots[i]; break; }
-    if (!sl) { sl = &slots[slot_next]; slot_next = (slot_next + 1) % SLOTS; sl->hash = hash + 1; }
-    if (sl->cap < (size_t)sw * sh) {
+    if (!sl) { sl = &slots[slot_next]; slot_next = (slot_next + 1) % SLOTS; sl->hash = hash + 1; sl->rvalid = 0; }
+    if (sl->cap < (size_t)bw * bh) {
         free(sl->px);
-        sl->px = malloc((size_t)sw * sh * 4);
-        sl->cap = sl->px ? (size_t)sw * sh : 0;
+        sl->px = malloc((size_t)bw * bh * 4);
+        sl->cap = sl->px ? (size_t)bw * bh : 0;
         if (!sl->px) return;
         sl->hash = hash + 1;
     }
     sl->sx0 = sx0; sl->sy0 = sy0; sl->sw = sw; sl->sh = sh; sl->blur = blur; sl->sat = p->sat; sl->dim = p->dim; sl->opaque = opaque; sl->fill = opaque ? ds_color(DS_C_SURFACE) : 0;
+    sl->ds = ds; sl->bw = bw; sl->bh = bh;
     uint32_t *B = sl->px;
     if (sl->hash != hash) {
         sl->hash = hash;
         if (opaque) {
             uint32_t c = ds_color(DS_C_SURFACE);
-            for (size_t i = 0; i < (size_t)sw * sh; i++) B[i] = c;
+            for (size_t i = 0; i < (size_t)bw * bh; i++) B[i] = c;
         } else {
-            for (int y = 0; y < sh; y++) memcpy(buf_a + (size_t)y * sw, s->px + (size_t)(sy0 + y) * s->w + sx0, (size_t)sw * 4);
-            blur_h(buf_a, buf_t, sw, sh, blur); blur_v(buf_t, B, sw, sh, blur);
-            blur_h(B, buf_t, sw, sh, blur);     blur_v(buf_t, B, sw, sh, blur);
-            if (p->sat != 256) for (size_t i = 0; i < (size_t)sw * sh; i++) B[i] = saturate(B[i], p->sat);
-            if (p->dim) for (size_t i = 0; i < (size_t)sw * sh; i++) {          /* the brighter a pixel, the more it is darkened */
+            uint64_t t_blur = tsc_read();
+            for (int y = 0; y < bh; y++)                                   /* the smaller picture: each pixel the average of a ds x ds block */
+                for (int x = 0; x < bw; x++) {
+                    int r = 0, g = 0, b = 0, n = 0;
+                    for (int j = 0; j < ds; j++) {
+                        int yy = (y << dsh) + j;
+                        if (yy >= sh) break;
+                        const uint32_t *row = s->px + (size_t)(sy0 + yy) * s->w + sx0;
+                        for (int i = 0; i < ds; i++) {
+                            int xx = (x << dsh) + i;
+                            if (xx >= sw) break;
+                            uint32_t c = row[xx];
+                            r += c >> 16 & 255; g += c >> 8 & 255; b += c & 255; n++;
+                        }
+                    }
+                    buf_a[(size_t)y * bw + x] = ((uint32_t)(r / n) << 16) | ((uint32_t)(g / n) << 8) | (uint32_t)(b / n);
+                }
+            int rb = (blur + ds - 1) >> dsh;
+            blur_h(buf_a, buf_t, bw, bh, rb); blur_v(buf_t, B, bw, bh, rb);
+            blur_h(B, buf_t, bw, bh, rb);     blur_v(buf_t, B, bw, bh, rb);
+            if (p->sat != 256) for (size_t i = 0; i < (size_t)bw * bh; i++) B[i] = saturate(B[i], p->sat);
+            if (p->dim) for (size_t i = 0; i < (size_t)bw * bh; i++) {          /* the brighter a pixel, the more it is darkened */
                 uint32_t c = B[i];
                 int l = ((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) >> 8;
                 int k = 256 - (p->dim * l >> 8);
                 B[i] = ((uint32_t)((c >> 16 & 255) * k >> 8) << 16) | ((uint32_t)((c >> 8 & 255) * k >> 8) << 8) | (uint32_t)((c & 255) * k >> 8);
             }
+            ds_glass_blur_cycles += tsc_read() - t_blur;
         }
     }
 
@@ -246,7 +272,7 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
         for (int x = bx0 + pad; x < bx1 - pad; x += 8) {
             int ix = x - sx0, iy = y - sy0;
             if (ix < 0 || iy < 0 || ix >= sw || iy >= sh) continue;
-            uint32_t c = B[(size_t)iy * sw + ix];
+            uint32_t c = B[(size_t)(iy >> dsh) * bw + (ix >> dsh)];
             lsum += ((c >> 16 & 255) * 77 + (c >> 8 & 255) * 150 + (c & 255) * 29) >> 8; cnt++;
         }
     if (cnt) lum = lsum / cnt;
@@ -274,13 +300,54 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
     }
     int tr = tint >> 16 & 255, tg = tint >> 8 & 255, tb = tint & 255, tq = ta + (ta >> 7);       /* tint alpha, 0..256 */
 
+    /* The finished glass is kept: when the backdrop (its hash), the shape, the look and the colours are the same as last time, the glass is copied
+     * from what was made then, instead of working out the distance field, the lens and the rim of every pixel again. */
+    int rx0 = imax(bx0, s->cx0), ry0 = imax(by0, s->cy0), rx1 = imin(bx1, s->cx1), ry1 = imin(by1, s->cy1);
+    if (rx1 <= rx0 || ry1 <= ry0) { ds_glass_cycles += tsc_read() - t_start; return; }
+    int rw = rx1 - rx0;
+    size_t rn = (size_t)rw * (ry1 - ry0);
+    uint32_t sig = 2166136261u;
+#define SIGMIX(v) (sig = (sig ^ (uint32_t)(v)) * 16777619u)
+    SIGMIX(f.n); SIGMIX(f.k);
+    for (int i = 0; i < f.n; i++) { SIGMIX(shape->rr[i].x); SIGMIX(shape->rr[i].y); SIGMIX(shape->rr[i].w); SIGMIX(shape->rr[i].h); SIGMIX(shape->rr[i].r); }
+    SIGMIX(p->blur); SIGMIX(p->sat); SIGMIX(p->lens_px); SIGMIX(p->lens_str); SIGMIX(p->dispersion); SIGMIX(p->tint_scale); SIGMIX(p->adapt);
+    SIGMIX(p->rim); SIGMIX(p->glow); SIGMIX(p->accent_tint); SIGMIX(p->light_deg); SIGMIX(p->dim);
+    SIGMIX(ds_prefs.mode); SIGMIX(ds_prefs.accent); SIGMIX(ds_prefs.accent_custom); SIGMIX(ds_prefs.reduce_transparency); SIGMIX(ds_prefs.increase_contrast);
+    SIGMIX(tint); SIGMIX(ta); SIGMIX(edge_a); SIGMIX(bcol); SIGMIX(rx0); SIGMIX(ry0); SIGMIX(rx1); SIGMIX(ry1); SIGMIX(sl->hash);
+#undef SIGMIX
+    if (sl->rvalid && sl->rsig == sig && sl->rcap >= rn) {
+        for (int py = ry0; py < ry1; py++) {
+            const uint32_t *cc = sl->rcol + (size_t)(py - ry0) * rw;
+            const uint8_t *ca = sl->rcov + (size_t)(py - ry0) * rw;
+            uint32_t *dp = s->px + (size_t)py * s->w + rx0;
+            for (int i = 0; i < rw; i++) {
+                int a = ca[i];
+                if (a == 255) dp[i] = cc[i];
+                else if (a) dp[i] = mix(dp[i], cc[i], a);
+            }
+        }
+        ds_glass_cycles += tsc_read() - t_start;
+        return;
+    }
+    if (sl->rcap < rn) {                                                  /* room for the finished glass of this shape */
+        free(sl->rcol); free(sl->rcov);
+        sl->rcol = malloc(rn * 4); sl->rcov = malloc(rn);
+        sl->rcap = (sl->rcol && sl->rcov) ? rn : 0;
+        if (!sl->rcap) { free(sl->rcol); free(sl->rcov); sl->rcol = 0; sl->rcov = 0; }
+    }
+    int keep = sl->rcap >= rn;
+    if (keep) memset(sl->rcov, 0, rn);
+    sl->rvalid = 0;
+
     for (int py = imax(by0, s->cy0); py < imin(by1, s->cy1); py++) {
         for (int px = imax(bx0, s->cx0); px < imin(bx1, s->cx1); px++) {
             if (px >= fx0 && px < fx1 && py >= fy0 && py < fy1) {
                 int ix = px - sx0, iy = py - sy0;
-                uint32_t c = B[(size_t)iy * sw + ix];
+                uint32_t c = B[(size_t)(iy >> dsh) * bw + (ix >> dsh)];
                 int r = ((c >> 16 & 255) * (256 - tq) + tr * tq) >> 8, g = ((c >> 8 & 255) * (256 - tq) + tg * tq) >> 8, b = ((c & 255) * (256 - tq) + tb * tq) >> 8;
-                s->px[py * s->w + px] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                uint32_t out_c = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                s->px[py * s->w + px] = out_c;
+                if (keep) { size_t ri = (size_t)(py - ry0) * rw + (px - rx0); sl->rcol[ri] = out_c; sl->rcov[ri] = 255; }
                 continue;
             }
             int qx = px * 16 + 8, qy = py * 16 + 8;
@@ -300,13 +367,13 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
             if (lens && t < lens) {
                 int u = 256 - (t > 0 ? t : 0) * 256 / lens;               /* 1 at the edge, 0 at the end of the band */
                 int disp = (lens * p->lens_str >> 8) * (u * u >> 8) >> 8;   /* 1/16 px, the bend eases out towards the inside */
-                int cxq = ix * 16 + 8, cyq = iy * 16 + 8;
-                uint32_t cr = sample(B, sw, sh, cxq - (nx * (disp * (256 + p->dispersion) >> 8) >> 8), cyq - (ny * (disp * (256 + p->dispersion) >> 8) >> 8));
-                uint32_t cg = sample(B, sw, sh, cxq - (nx * disp >> 8), cyq - (ny * disp >> 8));
-                uint32_t cb = sample(B, sw, sh, cxq - (nx * (disp * (256 - p->dispersion) >> 8) >> 8), cyq - (ny * (disp * (256 - p->dispersion) >> 8) >> 8));
+                int cxq = (ix * 16 + 8) >> dsh, cyq = (iy * 16 + 8) >> dsh;               /* in the smaller picture's own 1/16 px */
+                uint32_t cr = sample(B, bw, bh, cxq - ((nx * (disp * (256 + p->dispersion) >> 8) >> 8) >> dsh), cyq - ((ny * (disp * (256 + p->dispersion) >> 8) >> 8) >> dsh));
+                uint32_t cg = sample(B, bw, bh, cxq - ((nx * disp >> 8) >> dsh), cyq - ((ny * disp >> 8) >> dsh));
+                uint32_t cb = sample(B, bw, bh, cxq - ((nx * (disp * (256 - p->dispersion) >> 8) >> 8) >> dsh), cyq - ((ny * (disp * (256 - p->dispersion) >> 8) >> 8) >> dsh));
                 base = (cr & 0xFF0000) | (cg & 0x00FF00) | (cb & 0x0000FF);
             } else {
-                base = (ix >= 0 && iy >= 0 && ix < sw && iy < sh) ? B[(size_t)iy * sw + ix] : 0;
+                base = (ix >= 0 && iy >= 0 && ix < sw && iy < sh) ? B[(size_t)(iy >> dsh) * bw + (ix >> dsh)] : 0;
             }
             if (ta) base = mix(base, tint, ta);
 
@@ -322,8 +389,11 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
             if (ba && t < 20) base = mix(base, bcol, ba * (20 - (t > 0 ? t : 0)) / 20);
             uint32_t *dp = &s->px[py * s->w + px];
             *dp = cov == 255 ? base : mix(*dp, base, cov);
+            if (keep) { size_t ri = (size_t)(py - ry0) * rw + (px - rx0); sl->rcol[ri] = base; sl->rcov[ri] = (uint8_t)cov; }
         }
     }
+    if (keep) { sl->rsig = sig; sl->rvalid = 1; }
+    ds_glass_cycles += tsc_read() - t_start;
 }
 
 /* ── pictures: drawn off to the side, then copied or scaled onto the screen ──────────────────────────────────────── */
