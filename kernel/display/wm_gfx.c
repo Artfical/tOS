@@ -25,6 +25,8 @@
 #include "bootsplash.h"
 #include "update.h"
 #include "ds.h"
+#include "ds_press.h"
+#include "ds_glass.h"
 
 /*
  * The graphical desktop.
@@ -603,26 +605,17 @@ static void do_action(int a)
 
 /* ------------------------------------------------------------------ drawing */
 
+/* The one glass of the desktop (ds_glass, the Clear look chosen in the Material Lab): what is behind (the wallpaper and the windows) blurred, its bright parts
+ * darkened, a lens and a specular rim at the edge. The shape reaches past the screen on the sides where the edge should not show. */
 static void glass(int x, int y, int w, int h, int r, uint32_t tint, int tint_alpha)
 {
-    /* the frosted wallpaper behind, then a tint; the rounded corners come from drawing the
-     * blurred copy row by row inside the rounded shape */
-    for (int j = 0; j < h; j++) {
-        int py = y + j;
-        if (py < 0 || py >= SH) continue;
-        int inset = 0;
-        if (r > 0 && (j < r || j >= h - r)) {
-            int dy = j < r ? r - j : j - (h - r) + 1;
-            int dx = 0;
-            while (dx * dx + dy * dy < r * r && dx < r) dx++;
-            inset = r - dx;
-        }
-        int x0 = x + inset, x1 = x + w - inset;
-        if (x0 < 0) x0 = 0;
-        if (x1 > SW) x1 = SW;
-        if (x1 > x0) memcpy(back + py * SW + x0, wall_blur + py * SW + x0, (size_t)(x1 - x0) * 4);
-    }
-    gfx_rrect(&bs, x, y, w, h, r, tint, tint_alpha);
+    (void)tint; (void)tint_alpha;
+    ds_glass_t g = ds_glass_look(DS_GLASS_CLEAR);
+    g.elevation = DS_E_FLAT;
+    ds_glass_shape_t sh = ds_glass_rect(x - 80, y - 80, w + 160, h + 160, r);
+    gfx_surface_t gs = bs;
+    gfx_clip(&gs, x, y, w, h);
+    ds_glass_draw(&gs, &sh, &g);
 }
 
 void uihost_wallpaper(gfx_surface_t *s, int x, int y, int w, int h)
@@ -988,6 +981,12 @@ static int app_running(const app_t *a)
 static void draw_dock(void)
 {
     layout_dock();
+    {                                                      /* the Dock's own glass, behind the icons */
+        ds_glass_t g = ds_glass_look(DS_GLASS_CLEAR);
+        g.elevation = DS_E_POPOVER;
+        ds_glass_shape_t sh = ds_glass_rect(dock_x, dock_y, dock_w, DOCK_H, 24);
+        ds_glass_draw(&bs, &sh, &g);
+    }
     for (int i = 0; i < dock_n; i++) {
         if (dock[i].special == 2 && (trash_full < 0 || debugmon_uptime_ms() - trash_ms > 2000)) { trash_full = ui_trash_items() > 0; trash_ms = debugmon_uptime_ms(); }
         const char *key = dock[i].special == 1 ? "launcher" : dock[i].special == 2 ? (trash_full > 0 ? "trash_full" : "trash") : dock[i].app->icon;
@@ -1103,6 +1102,12 @@ static int set_resolution(int w, int h);
 
 static void button(int x, int y, int w, int h, const char *label, int on)
 {
+    int sqx, sqy;
+    ds_press_scale(x, y, w, h, &sqx, &sqy);                    /* Squish */
+    if (sqx != 65536 || sqy != 65536) {
+        int nw = (int)((int64_t)w * sqx / 65536), nh = (int)((int64_t)h * sqy / 65536);
+        x += (w - nw) / 2; y += (h - nh) / 2; w = nw; h = nh;
+    }
     gfx_rrect(&bs, x, y, w, h, 7, on ? C_ACCENT : 0x3A3C46, 255);
     gfx_text_center(&bs, &ui_font_regular, x, y + (h - 17) / 2, w, label, C_TEXT, 255);
 }
@@ -1624,12 +1629,16 @@ static void draw_login(void)
     if (!lg.n) gfx_text_center(&bs, &ui_font_medium, 0, LOGIN_AV_Y + 40, SW, "No accounts", 0xFFFFFF, 220);
     if (lg.sel >= 0 && lg.sel < lg.n) {
         int fw = 230, fx = login_avatar_x(lg.sel) - fw / 2 + shake, fy = LOGIN_AV_Y + 140;
-        gfx_rrect(&bs, fx, fy, fw, 32, 16, 0xFFFFFF, 70);
-        gfx_rrect_outline(&bs, fx, fy, fw, 32, 16, 0xFFFFFF, 90);
+        ds_glass_t gl = ds_glass_look(DS_GLASS_CLEAR);
+        gl.elevation = DS_E_FLAT;
+        ds_glass_shape_t fsh = ds_glass_rect(fx, fy, fw, 32, 16);
+        ds_glass_draw(&bs, &fsh, &gl);
         if (lg.len) {
             for (int k = 0; k < lg.len && k < 18; k++) gfx_circle(&bs, fx + 18 + k * 11, fy + 16, 4, 0xFFFFFF, 255);
         } else gfx_text(&bs, &ui_font_regular, fx + 16, fy + 7, "Enter Password", 0xFFFFFF, 170);
-        gfx_circle(&bs, fx + fw - 17, fy + 16, 12, 0xFFFFFF, lg.len ? 230 : 90);
+        int sq1, sq2;
+        ds_press_scale(fx + fw - 32, fy, 32, 32, &sq1, &sq2);                  /* the arrow button: Squish */
+        gfx_circle(&bs, fx + fw - 17, fy + 16, 12 * (sq1 + sq2) / 131072, 0xFFFFFF, lg.len ? 230 : 90);
         gfx_blit_tinted(&bs, gfx_image("glyph_arrow-right"), fx + fw - 25, fy + 8, 0x333333, 255);
     }
     /* restart and shut down, at the bottom */
@@ -1637,7 +1646,9 @@ static void draw_login(void)
     static const char *const gl[2] = { "glyph_refresh-ccw", "glyph_power" };
     for (int i = 0; i < 2; i++) {
         int bx = SW / 2 - 90 + i * 180 - 30;
-        gfx_circle(&bs, bx + 30, SH - 74, 18, 0xFFFFFF, 50);
+        int sq1, sq2;
+        ds_press_scale(bx + 12, SH - 92, 36, 36, &sq1, &sq2);                  /* Restart, Shut Down: Squish */
+        gfx_circle(&bs, bx + 30, SH - 74, 18 * (sq1 + sq2) / 131072, 0xFFFFFF, 50);
         gfx_blit_tinted(&bs, gfx_image(gl[i]), bx + 22, SH - 82, 0xFFFFFF, 255);
         gfx_text_center(&bs, &ui_font_small, bx - 20, SH - 48, 100, lbl[i], 0xFFFFFF, 220);
     }
@@ -3582,6 +3593,8 @@ void wm_gfx_tick(void)
     int released = !(btn & 1) && (prev_btn & 1);
     int rpressed = ((btn & 2) && !(prev_btn & 2)) || (rlatched && !(prev_btn & 2));
     prev_btn = btn;
+    ds_press_pointer(mx, my, btn & 1);
+    if (ds_press_busy()) dirty = 1;                             /* a button is still springing back */
 
     if (sheet.active && !sheet.done) {
         sheet_input(pressed);

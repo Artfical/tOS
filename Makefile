@@ -232,6 +232,7 @@ KERNEL_OBJS = \
     kernel/display/ds.o \
     kernel/display/ds_glass.o \
     kernel/display/ds_demo.o \
+    kernel/display/ds_press.o \
     kernel/display/apps/matlab.o \
     kernel/display/ui_assets.o \
     kernel/display/ui_classic.o \

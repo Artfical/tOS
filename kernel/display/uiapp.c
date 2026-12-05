@@ -1,4 +1,5 @@
 #include "uiapp.h"
+#include "ds_press.h"
 #include "string.h"
 
 extern const uiapp_class_t app_matlab, app_calculator, app_clock, app_2048, app_notepad, app_files, app_viewer,
@@ -20,7 +21,7 @@ static const ui_theme_t dark_theme = {
 static const ui_theme_t light_theme = {
     0, 0xFFFFFF, 0xF2F2F5, 0xE6E6EB, 0xD9D9DE, 0x1D1D1F, 0x6E6E73,
     0xECECF0, 0xF6F6F8, 0xF2F2F4, 0xFFFFFF, 0xCFE0FC,
-    0xE8E8EC, 0xF5F5F7, 0x2B2B2E, 0xF4F4F6, 0xF5F5F7, 170, 0x1D1D1F,
+    0xE8E8EC, 0xF5F5F7, 0x2B2B2E, 0xF4F4F6, 0xF5F5F7, 170, 0xFFFFFF,
 };
 ui_theme_t ui_theme = {
     1, 0x1E1F25, 0x2A2B33, 0x33343D, 0x3A3C46, 0xF2F3F5, 0xA1A4AE,
@@ -54,6 +55,12 @@ const uiapp_class_t *uiapp_find(const char *id)
  * faint shadow under them. */
 void ui_button(gfx_surface_t *s, int x, int y, int w, int h, const char *label, uint32_t bg, uint32_t fg, int hot)
 {
+    int sqx, sqy;
+    ds_press_scale(x, y, w, h, &sqx, &sqy);                    /* Squish: held, a button is a little wider and shorter */
+    if (sqx != 65536 || sqy != 65536) {
+        int nw = (int)((int64_t)w * sqx / 65536), nh = (int)((int64_t)h * sqy / 65536);
+        x += (w - nw) / 2; y += (h - nh) / 2; w = nw; h = nh;
+    }
     int r = h >= 30 ? 7 : 6;
     int coloured = bg != ui_theme.card2 && bg != ui_theme.card && bg != ui_theme.field;
     uint32_t face = coloured ? bg : (ui_theme.dark ? 0x5A5A60 : 0xFFFFFF);
