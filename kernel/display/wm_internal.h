@@ -85,6 +85,7 @@ void wm_gfx_focus_space(window_t *w);   /* a window to be focused on another Spa
 void wm_gfx_restore_mode(void);
 int  wm_gfx_content_mouse(window_t *w, int *x, int *y);   /* pixel mouse -> content cell */
 int  wm_gfx_open_native(const char *id, const char *arg); /* 0 = opened */
+int  wm_gfx_show_native(const char *id, const char *arg); /* an open one of this app is told arg and brought to the front; none open: opened. 0 = done */
 void wm_gfx_native_closed(window_t *w);
 
 #endif

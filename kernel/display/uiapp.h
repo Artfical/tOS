@@ -51,6 +51,8 @@ typedef struct {
      * would take them there (it may show where); op 1: they were dropped there (copy: Alt/Option was held);
      * op -1: they went away. 0 / NULL = it takes no files */
     int  (*drop)(uiapp_t *a, int x, int y, const char *paths, int op, int copy);
+    /* told something while it is open (a link from the web: show this app's page): it is brought to the front, not opened again. NULL = opened anew */
+    void (*show)(uiapp_t *a, const char *arg);
 } uiapp_class_t;
 
 struct uiapp {

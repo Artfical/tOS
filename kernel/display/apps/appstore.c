@@ -49,6 +49,9 @@ typedef struct {
     int scroll, content, dragging;
     int asked, hover, pressid;
     int auth_op;                     /* a password is being asked for: TPKG_OP_*, or 0 */
+    char want[40];                   /* an app whose page was asked for (a link from the web), shown as soon as the list has it */
+    int updall;                      /* Update All is going through the apps one after another */
+    char updall_last[40];            /* the app it started last: the same one twice in a row means it failed, and the list stops */
     char auth_name[40];
     char msg[110];
     unsigned gen;
@@ -795,7 +798,7 @@ static void as_release(uiapp_t *a, int px, int py)
     } else if (id == H_CLEAR) { st->qlen = 0; st->q[0] = 0; go(st); }
     else if (id == H_BACK) { st->sel = -1; shots_free(st); go(st); }
     else if (id == H_SEEALL) { st->nav = N_DEVELOP; go(st); }
-    else if (id == H_UPDALL) { for (int i = 0; i < n; i++) if (apps[i].installed && apps[i].update) { act(a, &apps[i]); break; } }
+    else if (id == H_UPDALL) { st->updall = 1; st->updall_last[0] = 0; }
     else if (id == H_REMOVE && st->sel >= 0 && st->sel < n) start(a, TPKG_OP_REMOVE, &apps[st->sel]);
     else if (id == H_HERO) { for (int i = 0; i < n; i++) if (!strcmp(apps[i].name, "firefox")) { st->sel = i; go(st); } }
     else if (id >= H_GET && id < H_GET + 100) { if (id - H_GET < n) act(a, &apps[id - H_GET]); }
@@ -866,9 +869,27 @@ static int as_tick(uiapp_t *a)
             st->auth_op = 0;
             if (r > 0) {
                 if (uihost_store_start(op, st->auth_name) != 0) strcpy(st->msg, "Another job is running.");
-            } else strcpy(st->msg, "Not installed: the password was not given.");
+            } else { strcpy(st->msg, "Not installed: the password was not given."); st->updall = 0; }
             redraw = 1;
         }
+    }
+    if (st->want[0]) {                                    /* an app's page that a link asked for: when the list has it */
+        const tpkg_app_t *wa;
+        int wn = tpkg_gui_apps(&wa);
+        if (wn > 0) {
+            for (int i = 0; i < wn; i++)
+                if (!strcmp(wa[i].name, st->want)) { st->sel = i; st->nav = nav_of(&wa[i]); st->cat = -1; go(st); break; }
+            st->want[0] = 0;
+        }
+        redraw = 1;
+    }
+    if (st->updall && !st->auth_op && !busy(j)) {         /* the next app that has an update (each one asks for the password: it changes the system) */
+        const tpkg_app_t *ua;
+        int un = tpkg_gui_apps(&ua), pick = -1;
+        for (int i = 0; i < un && pick < 0; i++) if (ua[i].installed && ua[i].update) pick = i;
+        if (pick < 0 || !strcmp(ua[pick].name, st->updall_last)) st->updall = 0;
+        else { strcpy(st->updall_last, ua[pick].name); start(a, TPKG_OP_INSTALL, &ua[pick]); }
+        redraw = 1;
     }
     if (st->shown_state != j->state) {
         st->shown_state = j->state;
@@ -930,7 +951,7 @@ static int as_tick(uiapp_t *a)
 static void as_init(uiapp_t *a, const char *arg)
 {
     as_t *st = a->st;
-    (void)arg;
+    if (arg) { strncpy(st->want, arg, sizeof(st->want) - 1); st->want[sizeof(st->want) - 1] = 0; }
     st->sel = -1; st->cat = -1;
     st->hover = -1; st->pressid = -1;
     st->shown_state = tpkg_gui_job()->state;
@@ -938,6 +959,16 @@ static void as_init(uiapp_t *a, const char *arg)
     st->fake = -1; st->fake_done = -1;
     ds_anim_set(&st->psx, DS_Q); ds_anim_set(&st->psy, DS_Q);
     for (int i = 0; i < TPKG_GUI_MAX; i++) ds_anim_set(&st->ring[i], 0);
+}
+
+static void as_show(uiapp_t *a, const char *arg)
+{
+    as_t *st = a->st;
+    if (!arg) return;
+    strncpy(st->want, arg, sizeof(st->want) - 1);
+    st->want[sizeof(st->want) - 1] = 0;
+    st->qlen = 0; st->q[0] = 0; st->focus = 0;
+    a->dirty = 1;
 }
 
 static void as_close(uiapp_t *a)
@@ -954,4 +985,5 @@ const uiapp_class_t app_appstore = {
     0, 0, 0,
     as_hover,
     0,
+    as_show,
 };

@@ -235,7 +235,7 @@ int page_resolve(const char *base, const char *href, char *out, int cap)
     href = h;
     if (istarts(href, "http://") || istarts(href, "https://")) { strncpy(out, href, (size_t)cap - 1); out[cap - 1] = 0; return 1; }
     if (istarts(href, "javascript:") || istarts(href, "mailto:") || istarts(href, "tel:") || istarts(href, "data:") ||
-        istarts(href, "blob:") || istarts(href, "about:") || istarts(href, "tfire:")) return 0;
+        istarts(href, "blob:") || istarts(href, "about:") || istarts(href, "tfire:") || istarts(href, "tos-store:")) return 0;
     const char *hs = strstr(base, "://");
     if (!hs) return 0;
     hs += 3;
@@ -2213,8 +2213,8 @@ static void click_on_stack(void *a)
                 page_set_url(p, u, 0);
                 p->scroll_req = tg && tg->laid ? tg->ly : href[1] ? -1 : 0;
                 if (p->js) tfjs_window_event(p->js, "hashchange", 0);
-            } else if (istarts(href, "tfire:")) {
-                page_navigate(p, href, 0);                  /* tFire's own pages (the window opens them) */
+            } else if (istarts(href, "tfire:") || istarts(href, "tos-store:")) {
+                page_navigate(p, href, 0);                  /* tFire's own pages, and links to the App Store (the window handles them) */
             } else {
                 char u[URL_CAP];
                 if (page_resolve(p->url, href, u, sizeof(u))) {

@@ -165,5 +165,6 @@ const char *uihost_version(void);
  * authorisation uihost_authorize() got, 0 = started, -1 = refused or busy; launch runs an installed app's command in a window */
 int  uihost_store_start(int op, const char *name);
 void uihost_store_launch(const char *command);
+void uihost_store_show(const char *name);   /* the App Store, in front, on this app's page (it is opened if it is not) */
 
 #endif

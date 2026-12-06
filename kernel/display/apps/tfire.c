@@ -678,8 +678,22 @@ static void field_reset(tf_t *t)
 static void go(uiapp_t *a, tf_t *t, const char *url, int record);
 
 /* shows req; record = a new entry in the history */
+/* tos-store:<app>: a link on one of our own sites (the App Store on the web, the docs, the home page) opens the App Store of this system on that app's page.
+ * Any other page, or a name that is not an app name, does nothing. */
+static int store_link(tf_t *t, const tf_request *req)
+{
+    if (!starts(req->url, "tos-store:")) return 0;
+    const char *n = req->url + 10;
+    int len = 0;
+    while (n[len] && len < 39 && ((n[len] >= 'a' && n[len] <= 'z') || (n[len] >= '0' && n[len] <= '9') || n[len] == '.' || n[len] == '-' || n[len] == '_')) len++;
+    int ours = starts(t->url, "https://apps.artfical.com/") || starts(t->url, "https://tos.artfical.com/") || starts(t->url, "https://docs.artfical.com/");
+    if (ours && len > 0 && !n[len]) { char nm[40]; memcpy(nm, n, (size_t)len); nm[len] = 0; uihost_store_show(nm); }
+    return 1;
+}
+
 static void go_req(uiapp_t *a, tf_t *t, const tf_request *req, int record)
 {
+    if (store_link(t, req)) return;
     if (!strcmp(req->url, "tfire:back") || !strcmp(req->url, "tfire:forward")) {
         int d = req->url[6] == 'b' ? -1 : 1;
         if (t->hpos + d >= 0 && t->hpos + d < t->nhist) {
@@ -1852,5 +1866,5 @@ const uiapp_class_t app_tfire = {
     tf_init, tf_draw, tf_press, 0, 0, tf_key, tf_wheel, tf_tick, tf_close,
     0, 0, 0,
     tf_hover,
-    0,
+    0, 0,
 };

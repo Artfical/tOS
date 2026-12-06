@@ -206,6 +206,23 @@ static int ease(int t);
 static void login_transition(const uint32_t *from);
 static window_t *native_grab;          /* the native window a press started in, until release */
 
+int wm_gfx_show_native(const char *id, const char *arg)
+{
+    if (!wm_gfx_mode) return -1;
+    for (int i = 0; i < MAX_WINDOWS; i++) {
+        window_t *w = &windows[i];
+        uiapp_t *ap = (uiapp_t *)w->native;
+        if (!w->open || w->kind != WIN_KIND_NATIVE || !ap || !ap->cls || strcmp(ap->cls->id, id) || !ap->cls->show) continue;
+        w->minimized = 0;
+        if (w->space != cur_space) w->space = cur_space;                   /* it comes to the Space you are in */
+        ap->cls->show(ap, arg);
+        wm_focus_window(w);
+        dirty = 1;
+        return 0;
+    }
+    return wm_gfx_open_native(id, arg);
+}
+
 int wm_gfx_open_native(const char *id, const char *arg)
 {
     if (!wm_gfx_mode) return -1;
@@ -1359,17 +1376,19 @@ static int launcher_hit(int x, int y)
 static void draw_launcher(void)
 {
     memcpy(back, wall_blur, (size_t)SW * SH * 4);
-    gfx_fill_alpha(&bs, 0, 0, SW, SH, 0x000000, 90);
+    gfx_fill_alpha(&bs, 0, 0, SW, SH, 0x000000, 56);
     int ox, oy;
-    launcher_origin(&ox, &oy);
-    gfx_text_center(&bs, &ui_font_title, 0, oy - 70, SW, "Applications", 0xF2F3F5, 255);
+    int rows = launcher_origin(&ox, &oy);
+    /* the apps lie on one sheet of Clear glass (the wallpaper behind it is already blurred) */
+    glass_panel(ox - 28, oy - 104, L_COLS * L_CELL_W + 56, rows * L_CELL_H + 124, 28, 1024);
+    gfx_text_center(&bs, &ui_font_title, 0, oy - 74, SW, "Applications", P_TEXT, 255);
     for (int i = 0; i < NAPPS; i++) {
         int cx = ox + (i % L_COLS) * L_CELL_W, cy = oy + (i / L_COLS) * L_CELL_H;
-        if (i == hover_launch) gfx_rrect(&bs, cx + 10, cy, L_CELL_W - 20, L_CELL_H - 10, 14, 0xFFFFFF, 40);
+        if (i == hover_launch) glass_panel(cx + 10, cy, L_CELL_W - 20, L_CELL_H - 10, 14, 1024);
         gfx_blit_scaled(&bs, icon(apps[i].icon, 1), cx + (L_CELL_W - 64) / 2, cy + 10, 64, 64, 255);
-        gfx_text_center(&bs, &ui_font_regular, cx, cy + 80, L_CELL_W, apps[i].title, 0xF2F3F5, 255);
+        gfx_text_center(&bs, &ui_font_regular, cx, cy + 80, L_CELL_W, apps[i].title, P_TEXT, 255);
     }
-    gfx_text_center(&bs, &ui_font_small, 0, SH - 40, SW, "Click an app to open it, anywhere else to close", 0xC8CAD2, 255);
+    gfx_text_center(&bs, &ui_font_small, 0, SH - 40, SW, "Click an app to open it, anywhere else to close", P_DIM, 255);
 }
 
 /* ------------------------------------------------------------------ panels */
@@ -2780,6 +2799,12 @@ static void mc_frame(void)
     for (int i = 0; i < SW * SH; i++) back[i] = mc_dark(mc.base[i], k);
     /* the Spaces */
     int chips = nspaces + (nspaces < MAX_SPACES ? 1 : 0);
+    if (chips) {                                                          /* a sheet of Clear glass under the row of Spaces, which comes down with them */
+        int x0, y0, w0, h0, x1, y1, w1, h1;
+        mc_chip_rect(0, &x0, &y0, &w0, &h0);
+        mc_chip_rect(chips - 1, &x1, &y1, &w1, &h1);
+        glass_panel(x0 - 20, y0 - 14, x1 + w1 - x0 + 40, h0 + 14 + 14 + 30, 22, mc.mcp);
+    }
     for (int i = 0; i < chips; i++) {
         int x, y, w, h;
         mc_chip_rect(i, &x, &y, &w, &h);
@@ -2806,13 +2831,14 @@ static void mc_frame(void)
             lab[8] = (char)('1' + i);
             gfx_text_center(&bs, &ui_font_small, x - 20, y + h + 6, w + 40, lab, 0xFFFFFF, 230);
             if (nspaces > 1 && mc.hot_chip == i) {
-                gfx_circle(&bs, x + 10, y + 10, 8, 0x1E1F25, 230);
+                glass_panel(x + 2, y + 2, 16, 16, 8, mc.mcp);
                 gfx_fill_alpha(&bs, x + 6, y + 9, 8, 2, 0xFFFFFF, 255);
             }
-        } else {
-            gfx_rrect(&bs, x, y, w, h, 6, 0xFFFFFF, mc.hot_chip == i ? 70 : 38);
-            gfx_fill_alpha(&bs, x + w / 2 - 12, y + h / 2 - 1, 24, 3, 0xFFFFFF, 220);
-            gfx_fill_alpha(&bs, x + w / 2 - 1, y + h / 2 - 12, 3, 24, 0xFFFFFF, 220);
+        } else {                                                          /* a new Space: a pane of glass with a plus */
+            glass_panel(x, y, w, h, 8, mc.mcp);
+            if (mc.hot_chip == i) gfx_rrect(&bs, x, y, w, h, 8, 0xFFFFFF, 34);
+            gfx_fill_alpha(&bs, x + w / 2 - 12, y + h / 2 - 1, 24, 3, 0xFFFFFF, 230);
+            gfx_fill_alpha(&bs, x + w / 2 - 1, y + h / 2 - 12, 3, 24, 0xFFFFFF, 230);
         }
     }
     /* the windows, the one being picked or dragged last */
@@ -2825,7 +2851,12 @@ static void mc_frame(void)
             gfx_rrect(&bs, x, y + 5, w, h, 10, 0x000000, 70);
             mc_blit(it, x, y, w, h);
             if (mc.hot == q && mc.phase == 1) gfx_rrect_outline(&bs, x - 3, y - 3, w + 6, h + 6, 12, 0xFFFFFF, 230);
-            if (mc.phase == 1 && mc.mcp > 700) gfx_text_center(&bs, &ui_font_regular, x - 30, y + h + 8, w + 60, it->win->title, 0xFFFFFF, 235);
+            if (mc.phase == 1 && mc.mcp > 700) {                              /* the title of a window: on a capsule of glass */
+                int tw = gfx_text_width(&ui_font_regular, it->win->title);
+                if (tw > w + 40) tw = w + 40;
+                glass_panel(x + (w - tw) / 2 - 12, y + h + 6, tw + 24, 26, 13, (mc.mcp - 700) * 1024 / 324);
+                gfx_text_center(&bs, &ui_font_regular, x - 30, y + h + 9, w + 60, it->win->title, P_TEXT, 255);
+            }
         }
     draw_dock();
     draw_topbar();

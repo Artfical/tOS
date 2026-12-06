@@ -2,6 +2,16 @@
 #include "anim.h"
 #include "tfire_libc.h"
 
+/* a colour with an alpha (0xAARRGGBB) as it looks over white */
+static uint32_t flat_white(uint32_t argb)
+{
+    uint32_t a = argb >> 24;
+    if (a >= 255) return argb & 0xFFFFFF;
+    uint32_t r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
+    r = (r * a + 255 * (255 - a)) / 255; g = (g * a + 255 * (255 - a)) / 255; b = (b * a + 255 * (255 - a)) / 255;
+    return (r << 16) | (g << 8) | b;
+}
+
 /*
  * Layout (see layout.h). Everything is laid out at document coordinates straight into the display list, except
  * what has to be measured before it can be placed (inline-blocks, flex and grid items, absolutely positioned
@@ -1441,6 +1451,7 @@ static int layout_table(ctx *c, tf_node *t, int x, int y, int w)
     for (int r = 0; r < nr; r++) {
         tf_style *rs = style_of(rows[r]);
         int rowbg = (rs->bg >> 24) ? add_item(c, IT_RECT, x, cy, w, 0, rs->bg & 0xFFFFFF) : -1;
+        if (rowbg >= 0) c->L->items[rowbg].alpha = (uint8_t)(rs->bg >> 24);
         int col = 0, cx = x + spacing, rowh = 0;
         int cells_bg[MAXCOL], cells_n = 0;
         int cell_start[MAXCOL], cell_end[MAXCOL], cell_h[MAXCOL];
@@ -2026,12 +2037,12 @@ void layout_run(tf_layout *L, tf_doc *d, int width, int height, const tf_env *en
     tf_node *html = 0;
     for (tf_node *k = d->root->first; k; k = k->next) if (dom_is(k, "html")) html = k;
     if (!html || !html->style) return;
-    /* the page's background is the root's, or else the body's (CSS 2.1, 14.2) */
-    if (html->style->bg >> 24) L->page_bg = html->style->bg & 0xFFFFFF;
+    /* the page's background is the root's, or else the body's (CSS 2.1, 14.2); a see-through one is as it looks over white (the page is what lies behind it) */
+    if (html->style->bg >> 24) L->page_bg = flat_white(html->style->bg);
     else {
         tf_node *body = dom_find(html, "body");
         if (body && body->style && (body->style->bg >> 24)) {
-            L->page_bg = body->style->bg & 0xFFFFFF;
+            L->page_bg = flat_white(body->style->bg);
             body->style->bg = 0;                          /* (it is drawn as the page, not as a box) */
         }
     }

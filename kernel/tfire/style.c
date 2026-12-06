@@ -2462,7 +2462,7 @@ static void convert(const css_computed_style *cs, const css_unit_ctx *u, tf_styl
 
     css_computed_color(cs, &c);
     t->color = rgb(c);
-    if (css_computed_background_color(cs, &c) == CSS_BACKGROUND_COLOR_COLOR && (c >> 24) > 6) t->bg = 0xFF000000u | over_white(c);
+    if (css_computed_background_color(cs, &c) == CSS_BACKGROUND_COLOR_COLOR && (c >> 24) > 6) t->bg = c;                 /* (its see-through part kept: layout blends it with what is behind) */
 
     css_computed_font_size(cs, &v, &unit);
     t->font_px = px(cs, u, v, unit);

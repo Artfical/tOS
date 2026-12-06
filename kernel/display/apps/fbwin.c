@@ -282,7 +282,7 @@ static void fb_close(uiapp_t *a)
 const uiapp_class_t app_fbwin = {
     "fbwin", "Linux program", "terminal", TFBW_DEF_W, TFBW_DEF_H, 1, (int)sizeof(fbw_t),
     fb_init, fb_draw, fb_press, fb_drag, fb_release, fb_key, fb_wheel, fb_tick, fb_close,
-    0, 0, 0, fb_hover, 0,
+    0, 0, 0, fb_hover, 0, 0,
 };
 
 /* ---- for the system calls ---- */

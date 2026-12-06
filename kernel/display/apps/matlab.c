@@ -298,5 +298,5 @@ const uiapp_class_t app_matlab = {
     lab_init, lab_draw, lab_press, 0, lab_release, lab_key, 0, lab_tick, lab_close,
     0, 0, 0,
     lab_hover,
-    0,
+    0, 0,
 };

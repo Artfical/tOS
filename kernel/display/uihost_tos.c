@@ -567,6 +567,11 @@ int uihost_store_start(int op, const char *name)
     return tpkg_gui_start(op, name);
 }
 
+void uihost_store_show(const char *name)
+{
+    if (wm_gfx_show_native("appstore", name) != 0) wm_open_app("appstore");
+}
+
 void uihost_store_launch(const char *command)
 {
     /* an app with a window of its own starts in a Terminal nobody needs to see; a command-line app is the Terminal */
