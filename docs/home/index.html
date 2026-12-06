@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#241d57">
+<title>tOS: a 64-bit operating system that runs Linux programs</title>
+<meta name="description" content="tOS is a from-scratch 64-bit operating system with its own desktop, package manager and network stack, and it runs real Linux x86-64 programs. Download the ISO.">
+<meta property="og:title" content="tOS: a 64-bit operating system that runs Linux programs">
+<meta property="og:description" content="Its own kernel, desktop, network stack and package manager. It runs gcc, Python, Node.js, Git and SSH.">
+<meta property="og:image" content="https://tos.artfical.com/img/hero.webp">
+<link rel="icon" type="image/png" href="https://artficdn.com.tr/assets/ai-artfical-favicon-v3.png">
+<link rel="preload" href="fonts/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Inter-Bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="img/hero.webp" as="image" type="image/webp">
+<link rel="stylesheet" href="tos.css?v=3">
+<link rel="stylesheet" href="home.css?v=3">
+</head>
+<body>
+<a class="skip" href="#top">Skip to the page</a>
+
+<div class="barwrap"><div class="bar">
+  <div class="bar-in">
+    <a class="brand" href="/" aria-label="tOS">tOS</a>
+    <nav class="links" aria-label="Site">
+      <span class="links-glide" aria-hidden="true"></span>
+      <a href="#new">What's new</a>
+      <a href="#download">Download</a>
+      <a href="https://docs.artfical.com/tos">Docs</a>
+      <a href="https://github.com/Artfical/tOS">GitHub</a>
+    </nav>
+    <a class="btn btn-prominent btn-small" id="dl-bar" href="https://github.com/Artfical/tOS/releases/latest">Get tOS</a>
+  </div>
+</div></div>
+
+<header class="sky" id="top">
+  <div class="wrap hero">
+    <div class="hero-text">
+      <h1 class="rise" style="--i:0">An operating system, built from scratch.</h1>
+      <p class="lede rise" style="--i:1">tOS has its own kernel, desktop, network stack and package manager. It runs real Linux programs, so gcc, Python, Node.js, Git and SSH work on it.</p>
+      <div class="actions rise" style="--i:2">
+        <a class="btn btn-prominent" id="dl" href="https://github.com/Artfical/tOS/releases/latest">Download the ISO</a>
+        <a class="btn btn-glass" href="https://docs.artfical.com/tos">Read the docs</a>
+      </div>
+      <p class="fine rise" style="--i:3" id="dlinfo">The latest build, from GitHub Releases.</p>
+    </div>
+    <div class="display rise">
+      <img src="img/hero.webp" width="1280" height="720" alt="The tOS desktop: the App Store open on the Discover page, a glass top bar and a glass Dock at the bottom">
+    </div>
+  </div>
+  <div class="sky-end"></div>
+</header>
+
+<main class="sheet">
+  <section id="new">
+    <div class="wrap">
+      <h2>A desktop made of glass.</h2>
+      <p class="intro">The top bar, the Dock, menus, Spotlight and window title bars are one clear glass: what is behind them shows through, and the edge catches the light. Every button gives under a press and springs back.</p>
+
+      <div class="shots">
+        <article class="card span-7">
+          <img src="img/settings.webp" width="1280" height="720" loading="lazy" alt="System Settings on the Appearance page, with the four looks of the desktop, the accent colours and the light and dark switch">
+          <div class="card-text">
+            <h3>Settings you can see</h3>
+            <p>Under Animations, each kind of motion is shown side by side. Point at one and a preview plays. Reduce motion swaps movement for a quick fade.</p>
+          </div>
+        </article>
+        <article class="card span-5">
+          <img src="img/launcher.webp" width="1280" height="720" loading="lazy" alt="The launcher: a grid of app icons, including Files, Terminal, tFire, App Store, Paint and Music">
+          <div class="card-text">
+            <h3>Everything in one place</h3>
+            <p>Files, Terminal, the tFire browser, Paint, games, and whatever you get from the App Store.</p>
+          </div>
+        </article>
+        <article class="card span-12 dock-card">
+          <img src="img/dock.webp" width="900" height="110" loading="lazy" alt="The Dock: a row of app icons on glass above the wallpaper, with the Trash at the end">
+          <div class="card-text">
+            <h3>A Dock you can rearrange</h3>
+            <p>Drag an icon to put it in another order. Drag it out and it leaves in a puff of smoke. Drop an App Store app on the Trash to delete it. Icons grow as the pointer comes near.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>It runs Linux programs.</h2>
+      <p class="intro">Install them from the package manager. Packages are signed, and more than 60 are available.</p>
+      <div class="cols">
+        <div>
+          <h3>On the desktop</h3>
+          <ul>
+            <li>Windows, a Dock, a launcher and notifications</li>
+            <li>Files, Terminal and Settings</li>
+            <li>The App Store, with a Get button that becomes a progress ring</li>
+            <li>tFire, a web browser with HTTPS</li>
+            <li>Notepad, Paint, viewers and games</li>
+          </ul>
+        </div>
+        <div>
+          <h3>In the terminal</h3>
+          <ul>
+            <li>Install with <code>sudo tpkg install gcc python3 git</code></li>
+            <li>Node.js, Python, Go, Rust, Perl, Tcl/Tk and X11 windows</li>
+            <li>An SSH client and server</li>
+            <li>gdb and strace</li>
+            <li>Its own network stack: Ethernet, IPv4 and IPv6, TCP, UDP, TLS, DHCP and DNS</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="download">
+    <div class="wrap">
+      <h2>Download it and try it.</h2>
+      <p class="intro">The ISO starts on machines with BIOS boot. The easiest way to try it is a virtual machine.</p>
+      <pre id="cmd"><code>qemu-system-x86_64 -cdrom tOS.iso -m 2048 -vga virtio -nic user,model=e1000</code><button class="copy" type="button" data-copy="cmd">Copy</button></pre>
+      <div class="tbl">
+        <table>
+          <thead><tr><th>Where</th><th>What to know</th></tr></thead>
+          <tbody>
+            <tr><td>QEMU</td><td>Use <code>-vga virtio</code> for the display driver of its own, or <code>-vga std</code>. Sound Blaster 16 and AC97 sound.</td></tr>
+            <tr><td>VirtualBox</td><td>A 64-bit machine with BIOS boot and the ISO as a CD. Choose ICH AC97 for sound.</td></tr>
+            <tr><td>VMware</td><td>A 64-bit machine with BIOS boot. The display's own pointer is new there: if it misbehaves, tell us.</td></tr>
+            <tr><td>A real computer</td><td>Write the ISO to a USB stick. It may start, but it is not what tOS is tested on.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul>
+        <li>Give it 2 GB of memory or more. tOS keeps its files in memory.</li>
+        <li>The live user is <code>tos</code> with an empty password. Use <code>sudo</code> for anything that changes the system.</li>
+        <li>An installed system updates itself from Settings, Software Update. Step by step: <a href="https://docs.artfical.com/tos/installation">Installation</a>.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="progress">
+    <div class="wrap">
+      <h2>How far it has come.</h2>
+      <p class="intro">tOS is developed in the open. These are the main steps.</p>
+      <ol class="tl">
+        <li><time>December 2026</time><b>A new look</b>Glass for the desktop, motion you can set, a Dock you can rearrange, a new App Store, and display drivers for virtio-gpu and VMware.</li>
+        <li><time>November 2026</time><b>Linux programs</b>A loopback network, /proc, Unix sockets, job control, Python 3.9 to 3.14, X11 and Tk, signed packages, and the GNU and build tools.</li>
+        <li><time>October 2026</time><b>Hardening</b>Pointer checks in system calls, file system fixes, a signed update channel.</li>
+        <li><time>September 2026</time><b>Graphics</b>A framebuffer console and real graphics modes.</li>
+        <li><time>August 2026</time><b>A package manager</b>tpkg with install, remove and upgrade. Crypto system calls and an SSH client.</li>
+        <li><time>July 2026</time><b>More protocols and file systems</b>SCTP, DCCP, UDP-Lite, IPsec, VLAN, bridge and bonding. Btrfs, XFS, ZFS and APFS.</li>
+        <li><time>June 2026</time><b>Network cards</b>Drivers for E1000, virtio-net, NE2000, RTL8139 and PCnet.</li>
+        <li><time>May 2026</time><b>The first release</b>It starts with Multiboot, and has a serial console, PCI and a USB keyboard.</li>
+      </ol>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>What is still missing.</h2>
+      <p class="intro">We would rather tell you than let you find out.</p>
+      <ul>
+        <li>The desktop is drawn by the processor. There is no 3D acceleration yet.</li>
+        <li>Debugging several threads of one program apart, and hardware watchpoints</li>
+        <li>GTK, Qt, SDL and xterm</li>
+        <li>Files larger than 2 GB</li>
+        <li>Some Notepad, Terminal and Network features are still basic. The docs list them.</li>
+      </ul>
+      <p style="margin-top: var(--s-5)">Found a bug? Open an issue on <a href="https://github.com/Artfical/tOS/issues">GitHub</a>. For security problems write to <a href="mailto:security@artfical.com">security@artfical.com</a>.</p>
+    </div>
+  </section>
+
+  <footer>
+    <div class="wrap">
+      <span>Made by Artfical DT</span>
+      <a href="https://docs.artfical.com/tos">Docs</a>
+      <a href="https://github.com/Artfical/tOS">GitHub</a>
+      <a href="https://github.com/Artfical/tOS/releases">All releases</a>
+      <a href="https://ani.artfical.com">The animations</a>
+    </div>
+  </footer>
+</main>
+
+<script src="home.js?v=3"></script>
+</body>
+</html>

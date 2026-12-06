@@ -1,0 +1,180 @@
+/* tOS on the web: the design system's tokens and its one material, glass. docs.css and the home page build on this file.
+ * Rules: semantic colour names only; a 4 px grid; inner radius = outer radius - padding; shadows, not borders; only transform and
+ * opacity move; enter = ease-out, exit = 60% of the way in; every motion is a spring or a bezier from here; reduced motion keeps the
+ * change and drops the movement; reduced transparency makes glass opaque; more contrast gives it an outline. */
+
+/* ── type ──────────────────────────────────────────────────────────────────── */
+@font-face { font-family: "Inter"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/Inter-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 600; font-style: normal; font-display: swap; src: url("fonts/Inter-SemiBold.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 700; font-style: normal; font-display: swap; src: url("fonts/Inter-Bold.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-style: normal; font-display: swap; src: url("fonts/JetBrainsMono-Regular.woff2") format("woff2"); }
+/* the fallback is sized like Inter, so the text does not move when the font arrives */
+@font-face { font-family: "Inter Fallback"; src: local("Arial"), local("Helvetica"); size-adjust: 107.4%; ascent-override: 90.2%; descent-override: 22.5%; line-gap-override: 0%; }
+
+:root {
+  color-scheme: light dark;
+  --font: "Inter", "Inter Fallback", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+
+  /* a 4 px grid */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px; --s-12: 48px; --s-16: 64px; --s-20: 80px; --s-24: 96px;
+
+  /* radii: an inner one is its outer one minus the padding between them: calc(var(--r-l) - var(--s-2)) */
+  --r-s: 8px; --r-m: 12px; --r-l: 20px; --r-xl: 28px; --r-capsule: 999px;
+
+  /* motion */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --d-fast: 120ms; --d-base: 200ms; --d-slow: 320ms;
+  --x-fast: 72ms; --x-base: 120ms; --x-slow: 192ms;                        /* the way out: 60% of the way in */
+  /* springs {stiffness, damping, mass 1}, sampled: snappy {500, 40}, smooth {170, 26}, bouncy {300, 18} */
+  --spring-snappy: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --spring-smooth: cubic-bezier(0.25, 0.8, 0.3, 1);
+  --spring-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --t-snappy: 266ms; --t-smooth: 656ms; --t-bouncy: 688ms;
+  --squish: scale(1.03, 0.95);                                            /* a press: a little wider, a little lower: the volume stays */
+
+  /* glass: the same numbers as the desktop's Clear (a little blur, a lot of saturation, almost no tint) and a bar that has to stay readable over text */
+  --glass-blur: 12px; --glass-sat: 1.8;
+  --light: 135deg;                                                        /* where the light comes from: the edge catches it */
+}
+
+/* ── colour: light, dark. The names are the desktop's own. ──────────────────── */
+:root {
+  --background: #F2F2F4;
+  --surface: #FFFFFF;
+  --surface-raised: #FFFFFF;
+  --label: #1D1D1F;
+  --label-2: rgba(60, 60, 67, 0.68);
+  --label-3: rgba(60, 60, 67, 0.46);
+  --fill: rgba(0, 0, 0, 0.05);
+  --fill-2: rgba(0, 0, 0, 0.10);
+  --fill-hover: rgba(0, 0, 0, 0.08);
+  --separator: rgba(0, 0, 0, 0.10);
+  --accent: #2F6FEB;
+  --on-accent: #FFFFFF;
+  --accent-soft: rgba(47, 111, 235, 0.10);
+  --accent-22: rgba(47, 111, 235, 0.22); --accent-35: rgba(47, 111, 235, 0.35); --accent-60: rgba(47, 111, 235, 0.6);
+  --background-66: rgba(242, 242, 244, 0.66); --surface-78: rgba(255, 255, 255, 0.78);
+  --destructive: #E5383B; --success: #1FA85A; --warning: #E08A00;
+  --ring: rgba(0, 0, 0, 0.08);                                              /* the outline of a surface, as a shadow */
+  --code-bg: #F6F6F8;
+  --glass-tint: rgba(255, 255, 255, 0.62);
+  --edge-hi: rgba(255, 255, 255, 0.95); --edge-lo: rgba(255, 255, 255, 0.18); --edge-hi2: rgba(255, 255, 255, 0.5);
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.06), 0 1px 1px rgba(0, 0, 0, 0.04);
+  --elev-2: 0 6px 20px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --elev-3: 0 28px 72px rgba(40, 20, 90, 0.28), 0 6px 16px rgba(0, 0, 0, 0.12);
+  --glow-a: rgba(140, 100, 255, 0.18); --glow-b: rgba(70, 140, 255, 0.14);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #1C1C1E;
+    --surface: #2A2A2D;
+    --surface-raised: #343438;
+    --label: #F5F5F7;
+    --label-2: rgba(235, 235, 245, 0.62);
+    --label-3: rgba(235, 235, 245, 0.36);
+    --fill: rgba(255, 255, 255, 0.07);
+    --fill-2: rgba(255, 255, 255, 0.13);
+    --fill-hover: rgba(255, 255, 255, 0.10);
+    --separator: rgba(255, 255, 255, 0.12);
+    --accent: #4C8DFF;
+    --on-accent: #FFFFFF;
+    --accent-soft: rgba(76, 141, 255, 0.16);
+    --accent-22: rgba(76, 141, 255, 0.22); --accent-35: rgba(76, 141, 255, 0.35); --accent-60: rgba(76, 141, 255, 0.6);
+    --background-66: rgba(28, 28, 30, 0.66); --surface-78: rgba(42, 42, 45, 0.78);
+    --destructive: #FF5A5F; --success: #34D17A; --warning: #FFA726;
+    --ring: rgba(255, 255, 255, 0.10);
+    --code-bg: #232326;
+    --glass-tint: rgba(30, 30, 34, 0.58);
+    --edge-hi: rgba(255, 255, 255, 0.5); --edge-lo: rgba(255, 255, 255, 0.06); --edge-hi2: rgba(255, 255, 255, 0.22);
+    --elev-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --elev-2: 0 8px 24px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.3);
+    --elev-3: 0 32px 80px rgba(0, 0, 0, 0.55), 0 6px 16px rgba(0, 0, 0, 0.3);
+    --glow-a: rgba(140, 100, 255, 0.22); --glow-b: rgba(70, 140, 255, 0.16);
+  }
+}
+
+/* ── the material ───────────────────────────────────────────────────────────── */
+.glass {
+  position: relative;
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  box-shadow: var(--elev-2);
+}
+@supports (backdrop-filter: blur(1px)) {
+  /* the edge: a one-pixel ring that is bright where the light hits it and dim where it does not */
+  .glass::after {
+    content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+    background: linear-gradient(var(--light), var(--edge-hi) 0%, var(--edge-lo) 38%, var(--edge-lo) 62%, var(--edge-hi2) 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+}
+/* clear: over a picture, hardly tinted: what is behind shows through */
+.glass-clear { --glass-tint: rgba(255, 255, 255, 0.10); --glass-blur: 10px; --edge-hi: rgba(255, 255, 255, 0.8); --edge-lo: rgba(255, 255, 255, 0.12); --edge-hi2: rgba(255, 255, 255, 0.4); box-shadow: 0 10px 32px rgba(20, 10, 60, 0.28); }
+/* a bar over text has to be readable: more tint, more blur */
+.glass-bar { --glass-blur: 24px; }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass { background: var(--surface); }
+}
+/* Reduce Transparency: an opaque surface */
+@media (prefers-reduced-transparency: reduce) {
+  .glass, .glass-clear { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+/* Increase Contrast: an outline */
+@media (prefers-contrast: more) {
+  .glass { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .glass::after { background: var(--label); }
+  :root { --label-2: var(--label); --label-3: var(--label); --separator: var(--label-3); }
+}
+
+/* ── controls ───────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  height: 44px; padding: 0 var(--s-6); border: 0; border-radius: var(--r-capsule);
+  font: 600 15px/20px var(--font); letter-spacing: -0.005em; text-decoration: none; cursor: pointer;
+  color: var(--label); background: var(--fill-2);
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation; user-select: none;
+  transition: transform var(--t-bouncy) var(--spring-bouncy), background-color var(--d-fast) var(--ease-out);
+}
+.btn:hover { background: var(--fill-hover); }
+.btn:active { transform: var(--squish); transition-duration: 80ms, var(--d-fast); transition-timing-function: var(--ease-out); }
+.btn-prominent { background: var(--accent); color: var(--on-accent); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 8px 20px -6px var(--accent); }
+.btn-prominent:hover { background: var(--accent); filter: brightness(1.08); }
+.btn-glass { color: #fff; }                                              /* on a picture */
+.btn-small { height: 32px; padding: 0 var(--s-4); font-size: 14px; }
+@media (pointer: coarse) { .btn-small { height: 44px; } }                /* a touch target is 44 px: the hit area grows */
+
+:focus-visible { outline: 2px solid var(--accent-60); outline-offset: 2px; border-radius: var(--r-s); }
+
+/* a card you can press */
+.pressable { transition: transform var(--t-bouncy) var(--spring-bouncy); -webkit-tap-highlight-color: transparent; }
+.pressable:active { transform: var(--squish); transition-duration: 80ms; transition-timing-function: var(--ease-out); }
+
+/* ── reduced motion: the change stays, the movement goes ───────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; }
+  .btn, .pressable { transition: background-color var(--d-fast) linear; }
+  .btn:active, .pressable:active { transform: none; }
+}
+
+/* ── a page change is a crossfade; the bars stay where they are ─────────────── */
+@view-transition { navigation: auto; }
+::view-transition-old(root) { animation: tos-out var(--x-base) var(--ease-out) both; }
+::view-transition-new(root) { animation: tos-in var(--d-base) var(--ease-out) both; }
+@keyframes tos-out { to { opacity: 0; } }
+@keyframes tos-in { from { opacity: 0; } }
+
+/* browsers that know @supports with backdrop-filter also know linear(): the springs are the real ones (tFire keeps the curves above) */
+@supports (backdrop-filter: blur(1px)) {
+  :root {
+    --spring-snappy: linear(0, 0.027, 0.086, 0.147, 0.233, 0.321, 0.392, 0.476, 0.553, 0.623, 0.673, 0.729, 0.778, 0.819, 0.847, 0.878, 0.903, 0.923, 0.937, 0.952, 0.963, 0.972, 0.978, 0.984, 0.988, 0.992, 0.994, 0.996, 1);
+    --spring-smooth: linear(0, 0.044, 0.128, 0.240, 0.355, 0.463, 0.552, 0.637, 0.708, 0.762, 0.811, 0.851, 0.883, 0.907, 0.927, 0.943, 0.955, 0.965, 0.973, 0.979, 0.984, 0.987, 0.990, 0.992, 0.994, 0.996, 0.997, 0.997, 1);
+    --spring-bouncy: linear(0, 0.081, 0.280, 0.501, 0.713, 0.891, 1.028, 1.105, 1.140, 1.142, 1.122, 1.092, 1.060, 1.029, 1.006, 0.991, 0.982, 0.979, 0.980, 0.984, 0.989, 0.993, 0.997, 1, 1.002, 1.003, 1.003, 1.003, 1);
+  }
+}

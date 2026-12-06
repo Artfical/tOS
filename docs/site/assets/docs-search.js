@@ -48,19 +48,27 @@ document.addEventListener("DOMContentLoaded", function(){
   var selectedIndex = -1;
   var currentMatches = [];
 
-  function open(){
+  var opener = null;
+  // from the keyboard the sheet is there at once (no animation); a click on the button animates it
+  function open(fromKeyboard){
+    opener = document.activeElement;
+    overlay.classList.toggle("instant", fromKeyboard === true);
     overlay.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
     input.value = "";
     input.focus();
     render([]);
   }
   function close(){
     overlay.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+    if (opener && opener.focus) opener.focus();
   }
+  function esc(t){ return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
 
-  function render(matches){
+  function render(matches, keepSelection){
     currentMatches = matches;
-    selectedIndex = matches.length ? 0 : -1;
+    if (!keepSelection) selectedIndex = matches.length ? 0 : -1;
     if (matches.length === 0) {
       results.innerHTML = input.value.trim()
         ? '<div class="search-empty">' + noResultsPrefix + ' "' + input.value.replace(/</g, "&lt;") + '"</div>'
@@ -71,9 +79,9 @@ document.addEventListener("DOMContentLoaded", function(){
     var html = "";
     matches.forEach(function(m, i){
       html += '<a href="' + m.href + '" class="' + (i === selectedIndex ? "sel" : "") + '">';
-      html += '<div class="r-section">' + m.section + "</div>";
-      html += '<div class="r-title">' + m.title + "</div>";
-      html += '<div class="r-snippet">' + _docsSnippet(m, terms) + "</div>";
+      html += '<div class="r-section">' + esc(m.section) + "</div>";
+      html += '<div class="r-title">' + esc(m.title) + "</div>";
+      html += '<div class="r-snippet">' + esc(_docsSnippet(m, terms)) + "</div>";
       html += "</a>";
     });
     results.innerHTML = html;
@@ -92,7 +100,7 @@ document.addEventListener("DOMContentLoaded", function(){
     render(scored);
   }
 
-  btn.addEventListener("click", open);
+  btn.addEventListener("click", function(){ open(false); });
   overlay.addEventListener("click", function(e){ if (e.target === overlay) close(); });
   input.addEventListener("input", search);
 
@@ -100,17 +108,17 @@ document.addEventListener("DOMContentLoaded", function(){
     var isMod = e.ctrlKey || e.metaKey;
     if (isMod && e.key.toLowerCase() === "k") {
       e.preventDefault();
-      overlay.classList.contains("open") ? close() : open();
+      overlay.classList.contains("open") ? close() : open(true);
       return;
     }
     if (!overlay.classList.contains("open")) return;
     if (e.key === "Escape") { close(); return; }
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (currentMatches.length) { selectedIndex = Math.min(selectedIndex + 1, currentMatches.length - 1); render(currentMatches); }
+      if (currentMatches.length) { selectedIndex = Math.min(selectedIndex + 1, currentMatches.length - 1); render(currentMatches, true); }
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (currentMatches.length) { selectedIndex = Math.max(selectedIndex - 1, 0); render(currentMatches); }
+      if (currentMatches.length) { selectedIndex = Math.max(selectedIndex - 1, 0); render(currentMatches, true); }
     } else if (e.key === "Enter") {
       if (selectedIndex >= 0 && currentMatches[selectedIndex]) {
         window.location.href = currentMatches[selectedIndex].href;

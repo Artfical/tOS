@@ -17,7 +17,7 @@ import html, json, os, re, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SITE = os.path.join(HERE, '..', 'docs', 'site')
 BASE = '/tos'
-VER = '1'
+VER = '3'
 
 CALLOUT_SVG = ('<svg class="callout-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
                'stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/>'
@@ -64,6 +64,27 @@ def icon_src(name):
     ICONS.add(name)
     return f'{BASE}/img/icons/{name}.' + ('png' if os.path.exists(os.path.join(SITE, 'assets', 'icons', name + '.png')) else 'svg')
 VIDEOS = set()     # videos the pages use
+
+
+def split_row(line):
+    """the cells of a table row: a | inside `code` (or written \\|) belongs to the cell"""
+    cells, cur, code = [], '', False
+    t = line.strip()
+    if t.startswith('|'): t = t[1:]
+    if t.endswith('|') and not t.endswith('\\|'): t = t[:-1]
+    i = 0
+    while i < len(t):
+        c = t[i]
+        if c == '\\' and i + 1 < len(t) and t[i + 1] == '|':
+            cur += '|'; i += 2; continue
+        if c == '`': code = not code
+        if c == '|' and not code:
+            cells.append(cur.strip()); cur = ''
+        else:
+            cur += c
+        i += 1
+    cells.append(cur.strip())
+    return cells
 
 
 def render_body(lines, heads):
@@ -120,7 +141,7 @@ def render_body(lines, heads):
         if ln.startswith('|'):
             rows = []
             while i < len(lines) and lines[i].startswith('|'):
-                rows.append([c.strip() for c in lines[i].strip().strip('|').split('|')])
+                rows.append(split_row(lines[i]))
                 i += 1
             head, body = rows[0], [r for r in rows[2:]] if len(rows) > 1 and set(''.join(rows[1])) <= set('-: ') else rows[1:]
             t = ['<div class="tbl-wrap"><table class="ref">', '<thead><tr>' + ''.join(f'<th>{inline(c)}</th>' for c in head) + '</tr></thead>', '<tbody>']
@@ -200,8 +221,9 @@ def main():
     os.makedirs(out, exist_ok=True)
 
     # the shared scripts and style sheet, with the sidebar and the tabs filled in
-    for f in ('docs.css', 'docs-search.js'):
+    for f in ('tos.css', 'docs.css', 'docs-search.js'):
         shutil.copy(os.path.join(SITE, 'assets', f), os.path.join(out, f))
+    shutil.copytree(os.path.join(SITE, 'assets', 'fonts'), os.path.join(out, 'fonts'), dirs_exist_ok=True)
     navjs = open(os.path.join(SITE, 'assets', 'docs-nav.js'), encoding='utf-8').read()
     def node(it):
         d = {'label': it['label'], 'href': href(it['slug'])}
@@ -222,11 +244,6 @@ def main():
             lines += [''] + package_table(pkgdir)
         heads = []
         body = render_body(lines, heads)
-        h2 = [h for h in heads if h[0] == 2 and h[2] != 'Related']
-        covers = ''
-        if len(h2) >= 3:
-            covers = ('<div class="page-covers"><div class="covers-label">This page covers:</div><ul>' +
-                      ''.join(f'<li><a href="#{h[1]}">{inline(h[2])}</a></li>' for h in h2) + '</ul></div>')
         prev_a = (f'<a class="prev" href="{href(order[n-1]["slug"])}"><span class="pager-label">Previous</span>'
                   f'<span class="pager-title">{html.escape(order[n-1]["label"])}</span></a>') if n else '<span></span>'
         next_a = (f'<a class="next next" href="{href(order[n+1]["slug"])}"><span class="pager-label">Next</span>'
@@ -242,74 +259,73 @@ def main():
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#F2F2F4">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1C1C1E">
 <title>{html.escape(title)} — tOS Docs</title>
 <meta name="description" content="{html.escape(meta.get('lede', ''), quote=True)}">
 <link rel="icon" type="image/png" href="https://artficdn.com.tr/assets/ai-artfical-favicon-v3.png">
+<link rel="preload" href="{BASE}/fonts/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{BASE}/fonts/Inter-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{BASE}/tos.css?v={VER}">
 <link rel="stylesheet" href="{BASE}/docs.css?v={VER}">
-<style>.shot{{margin:20px 0 26px;max-width:760px}}.shot img,.shot video{{display:block;width:100%;height:auto;border-radius:10px;border:1px solid rgba(255,255,255,.12)}}.shot figcaption{{color:var(--muted);font-size:13px;margin-top:8px}}.diagram svg{{display:block;width:100%;height:auto;background:#0d0e11;border:1px solid rgba(255,255,255,.12);border-radius:10px}}.diagram svg text{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}.tbl-wrap{{overflow-x:auto;margin:0 0 24px;-webkit-overflow-scrolling:touch}}.tbl-wrap table.ref{{margin:0;min-width:520px}}pre.code-block{{overflow-x:auto}}img,video{{max-width:100%}}.menu-btn{{display:none;background:none;border:1px solid rgba(255,255,255,.18);color:#fff;border-radius:8px;padding:5px 10px;font-size:17px;line-height:1;cursor:pointer}}@media(max-width:820px){{.menu-btn{{display:block}}.top-right a:not(.btn){{display:none}}.top-right .btn{{padding:7px 12px;font-size:13px}}nav.side{{position:fixed!important;top:66px;left:0;bottom:0;width:290px;max-width:86vw;z-index:60;background:#0a0a0a;overflow-y:auto;transform:translateX(-105%);transition:transform .2s;border-right:1px solid rgba(255,255,255,.12)!important;border-bottom:0!important;height:auto!important;padding:18px 14px!important}}body.nav-open nav.side{{transform:none}}body.nav-open:after{{content:"";position:fixed;inset:66px 0 0 0;background:rgba(0,0,0,.55);z-index:50}}.shell{{display:block!important}}main.content{{padding:26px 16px 80px!important}}.page-title{{font-size:27px!important}}.page-title-row{{flex-wrap:wrap;gap:10px}}.tab-bar-inner{{padding:0 10px!important}}.page-pager{{flex-direction:column;gap:10px}}.shot{{max-width:100%}}}}@media(max-width:480px){{.page-icons img{{width:48px;height:48px}}.top{{gap:8px}}.top-brand span.sep,.top-brand .docs-word{{display:none}}}}.page-icons{{display:flex;gap:14px;flex-wrap:wrap;margin:0 0 18px}}.page-icons img{{width:64px;height:64px;object-fit:contain}}.inline-icon{{width:24px;height:24px;vertical-align:middle;margin:-3px 8px 0 0}}</style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to the page</a>
 
-<header class="top">
-  <div class="top-left">
-    <button class="menu-btn" id="menuBtn" type="button" aria-label="Menu">&#9776;</button>
-    <a class="top-brand" href="{BASE}">
-      <span style="font-weight:700;font-size:17px;letter-spacing:-.01em;color:#fff">tOS</span>
-      <span class="sep">/</span>
-      <span class="docs-word">Docs</span>
-    </a>
-  </div>
-  <button class="search-btn" id="docsSearchBtn" type="button">
-    {SEARCH_SVG}
-    <span>Search docs...</span>
-    <kbd>Ctrl K</kbd>
-  </button>
-  <div class="top-right">
-    <a href="https://github.com/Artfical/tOS">Source code</a>
-    <a href="https://github.com/Artfical/tOS/blob/main/SECURITY.md">Report a vulnerability</a>
-    <a class="btn" href="https://github.com/Artfical/tOS/releases">Download tOS</a>
-  </div>
-</header>
-
-<div class="tab-bar">
-  <div class="tab-bar-inner" id="tabBar"></div>
+<div class="chrome glass glass-bar">
+  <header class="top">
+    <div class="top-left">
+      <button class="menu-btn" id="menuBtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="sideNav">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+      </button>
+      <a class="top-brand" href="{BASE}"><b>tOS</b><span class="docs-word">Docs</span></a>
+    </div>
+    <div class="top-spacer"></div>
+    <button class="search-btn" id="docsSearchBtn" type="button" aria-label="Search the docs" aria-expanded="false">
+      {SEARCH_SVG}
+      <span>Search</span>
+      <kbd>Ctrl K</kbd>
+    </button>
+    <div class="top-right">
+      <a href="https://github.com/Artfical/tOS">Source</a>
+      <a href="https://github.com/Artfical/tOS/blob/main/SECURITY.md">Security</a>
+      <a class="btn btn-small btn-prominent" href="https://tos.artfical.com/#download">Download</a>
+    </div>
+  </header>
+  <div class="tab-bar"><div class="tab-bar-inner" id="tabBar"></div></div>
 </div>
 
-<div class="search-overlay" id="searchOverlay">
-  <div class="search-modal">
-    <input type="text" id="searchInput" placeholder="Search docs...">
+<div class="search-overlay" id="searchOverlay" role="dialog" aria-modal="true" aria-label="Search the docs">
+  <div class="search-modal glass">
+    <input type="text" id="searchInput" placeholder="Search the docs" autocomplete="off" spellcheck="false">
     <div class="search-results" id="searchResults"></div>
   </div>
 </div>
 
 <div class="shell">
-  <nav class="side" id="sideNav"></nav>
+  <nav class="side" id="sideNav" aria-label="Docs"></nav>
 
-  <main class="content">
-
-    <section class="doc-section" id="{slug}">
+  <main class="content" id="main">
+    <article class="doc-section" id="{slug}" data-area="{html.escape(sec_of[slug], quote=True)}">
       {crumb}{icons}
-      <div class="kicker">{html.escape(sec_of[slug])}</div>
       <h1 class="page-title">{html.escape(title)}</h1>
       <p class="lede">{inline(meta.get('lede', ''))}</p>
-      {covers}
 {body}
-    </section>
+    </article>
     <div class="page-pager">
       {prev_a}
       {next_a}
     </div>
-
   </main>
 
-  <nav class="toc" id="tocNav"></nav>
+  <nav class="toc" id="tocNav" aria-label="On this page"></nav>
 </div>
 
 <script src="{BASE}/docs-nav.js?v={VER}"></script>
 <script src="{BASE}/docs-search-index.js?v={VER}"></script>
 <script src="{BASE}/docs-search.js?v={VER}"></script>
-<script src="/js/cdn-fallback.js?v=1"></script>
 </body>
 </html>
 '''

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Builds apps.artfical.com, the App Store's web page: the same list and app pages as tOS's App Store.
+"""Builds apps.artfical.com, the App Store's web page: the window, the sidebar, the featured card, the rows and the app pages of tOS's App Store.
 
     tools/gen_apps_site.py OUTDIR [STORE_TXT] [PACKAGE_DIR] [SHOTS_DIR]
 
 STORE_TXT    the package server's store.txt (name|title|category|icon|command|short text|screenshots|long text)
 PACKAGE_DIR  the package server's folder: each package's meta.json gives the version and size
 SHOTS_DIR    pictures to publish under /shots/<app>/ (copied as they are)
-OUTDIR gets index.html, <app>/index.html, icons, style.css, store.txt (what tOS's App Store fetches) and apps.json.
+OUTDIR gets index.html, one page for each part of the sidebar and for each category, <app>/index.html, icons, the style sheet and script (docs/apps),
+tos.css and fonts, store.txt (what tOS's App Store fetches) and apps.json. The host allows no inline style or script, so there is none.
 """
-import html, io, json, os, shutil, subprocess, sys
+import hashlib, html, io, json, os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UI = os.path.join(HERE, '..', 'third_party', 'ui')
@@ -30,6 +31,14 @@ GLYPH = {  # icon key -> (lucide glyph, top colour, bottom colour), as in tools/
     'git': ('layers', (255, 130, 90), (210, 60, 40)),
     'vim': ('pencil', (110, 190, 100), (30, 120, 60)),
 }
+META = {   # who makes what, and the colours of an app's featured card: as in tOS's App Store (kernel/display/apps/appstore.c)
+    'firefox': ('Mozilla', '#FF8A3D', '#6C2BD9'), 'wine': ('WineHQ', '#C2506B', '#4E1330'), 'gcc': ('GNU Project', '#6C8BD0', '#1B2F66'),
+    'python3.13': ('Python Software Foundation', '#4C9BE8', '#1B3F8F'), 'node24': ('OpenJS Foundation', '#7BC36B', '#1F5B2E'),
+    'git': ('Git Project', '#F39B6B', '#A32F23'), 'vim': ('Vim contributors', '#5FB760', '#16573A'),
+}
+NAV = [('Discover', 'star', '/'), ('Create', 'pen-tool', '/create/'), ('Work', 'plane', '/work/'), ('Play', 'rocket', '/play/'),
+       ('Develop', 'square-terminal', '/develop/'), ('Categories', 'layout-grid', '/categories/')]
+ASSETS = os.path.join(HERE, '..', 'docs', 'apps')
 OWN = {'firefox': os.path.join(HERE, '..', 'third_party', 'firefox-icon', 'default128.png')}   # an app's own picture
 
 
@@ -58,7 +67,7 @@ def drawn_icon(size, glyph, c1, c2):
     return grad
 
 
-def icon(key, size=128):
+def icon(key, size=256):
     if key in OWN and os.path.exists(OWN[key]):
         return Image.open(OWN[key]).convert('RGBA').resize((size, size), Image.LANCZOS)
     svg = os.path.join(WHITESUR, key + '.svg')
@@ -87,44 +96,91 @@ def apps():
             continue
         out.append(dict(name=name, title=title, category=cat, icon=ic, command=cmd, short=short,
                         shots=[s for s in shots.split(',') if s], text=long_ or short,
-                        version=m['version'], size=m['size'], min_build=m.get('min_build', 0)))
+                        version=m['version'], size=m['size'], min_build=m.get('min_build', 0),
+                        publisher=META.get(name, ('tOS',))[0]))
     return out
 
 
-CSS = '''
-:root{--bg:#fff;--card:#f2f2f5;--line:#d9d9de;--text:#1d1d1f;--dim:#6e6e73;--accent:#3c8ef5}
-@media (prefers-color-scheme:dark){:root{--bg:#1e1f25;--card:#2a2b33;--line:#3a3c46;--text:#f2f3f5;--dim:#a1a4ae;--accent:#4d9bff}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 Inter,-apple-system,system-ui,"Segoe UI",sans-serif}
-main{max-width:860px;margin:0 auto;padding:32px 24px 64px}
-header{display:flex;align-items:center;gap:16px;padding-bottom:18px;border-bottom:1px solid var(--line)}
-header img{width:56px;height:56px}
-h1{font-size:28px;line-height:1.1;margin:0}
-.sub{color:var(--dim);margin:4px 0 0}
-a{color:inherit;text-decoration:none}
-.row{display:flex;align-items:center;gap:16px;padding:12px 8px;border-bottom:1px solid var(--line);border-radius:10px}
-.row:hover{background:var(--card)}
-.row img{width:56px;height:56px;flex:none}
-.row .t{flex:1;min-width:0}
-.row b{display:block;font-weight:600}
-.row span{display:block;color:var(--dim);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.row small{color:var(--dim);font-size:12px}
-.btn{display:inline-block;background:var(--accent);color:#fff;border-radius:7px;padding:5px 22px;font-weight:600;font-size:14px}
-.back{color:var(--accent);display:inline-block;margin-bottom:18px}
-.top{display:flex;gap:20px;align-items:flex-start}
-.top img{width:96px;height:96px}
-.top h1{margin-top:4px}
-pre{background:var(--card);border-radius:8px;padding:12px 14px;overflow:auto;font:14px/1.4 "JetBrains Mono",ui-monospace,monospace}
-.shots{display:grid;gap:14px;margin-top:22px}
-.shots img{width:100%;max-width:720px;border-radius:8px;border:1px solid var(--line);display:block}
-.note{color:var(--dim);font-size:13px;margin-top:28px}
-'''
+
+def gl(name, tone='w'):
+    return f'<img class="gl" src="/ui/{name}-{tone}.svg" alt="" width="16" height="16">'
 
 
-def page(title, body, depth=0):
-    root = '../' * depth
-    return ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<title>{html.escape(title)}</title><link rel="stylesheet" href="{root}style.css"></head><body><main>{body}</main></body></html>')
+UI_ICONS = {'star': 'w', 'pen-tool': 'w', 'plane': 'w', 'rocket': 'w', 'square-terminal': 'w', 'layout-grid': 'w', 'search': 'wg', 'user-round': 'w',
+            'x': 'w', 'chevron-left': 'a', 'chevron-right': 'g', 'download': 'g'}
+TONES = {'w': '#ffffff', 'a': '#3c8ef5', 'g': '#8e8e93'}
+
+
+def write_ui_icons(out):
+    """the glyphs of the sidebar and the lists as small SVG files (white, accent, grey): a picture works in every browser, a font does not"""
+    from fontTools.ttLib import TTFont
+    from fontTools.pens.svgPathPen import SVGPathPen
+    from fontTools.pens.transformPen import TransformPen
+    f = TTFont(os.path.join(UI, 'lucide.ttf'))
+    gs, cmap = f.getGlyphSet(), f.getBestCmap()
+    os.makedirs(os.path.join(out, 'ui'), exist_ok=True)
+    for name, tones in UI_ICONS.items():
+        pen = SVGPathPen(gs)
+        gs[cmap[CODES[name]]].draw(TransformPen(pen, (1, 0, 0, -1, 0, 1000)))
+        for t in tones.replace('wg', 'wg'):
+            if t not in TONES:
+                continue
+            open(os.path.join(out, 'ui', f'{name}-{t}.svg'), 'w').write(
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 1000 1000"><path fill="{TONES[t]}" d="{pen.getCommands()}"/></svg>')
+
+
+def slug(t):
+    return re.sub(r'[^a-z0-9]+', '-', t.lower()).strip('-') or 'x'
+
+
+def section_of(a):                 # as in tOS: which part of the sidebar an app is under
+    c = a['category']
+    return 'Develop' if c == 'Developer' else 'Play' if c == 'Games' else 'Create' if c in ('Graphics', 'Media') else 'Work'
+
+
+def get_button(a, cls=''):
+    n = html.escape(a['name'])
+    return (f'<a class="get{cls}" href="tos-store:{n}" role="button" data-cmd="sudo tpkg install {n}" aria-label="Get {html.escape(a["title"], quote=True)}"><span>Get</span></a>')
+
+
+def row(a):
+    n = html.escape(a['name'])
+    return (f'<div class="row"><a class="row-icon" href="/{n}/" tabindex="-1" aria-hidden="true"><img src="/icons/{a["icon"]}.png" alt="" width="56" height="56"></a>'
+            f'<div class="row-body"><a class="row-t" href="/{n}/"><b>{html.escape(a["title"])}</b><span>{html.escape(a["short"])}</span></a>{get_button(a)}</div></div>')
+
+
+def empty(glyph, title, sub):
+    return f'<div class="empty">{gl(glyph, "g")}<b>{html.escape(title)}</b><span>{html.escape(sub)}</span></div>'
+
+
+def hero(a):
+    n = html.escape(a['name'])
+    return (f'<div class="hero" data-app="{n}" data-href="/{n}/"><span class="c1"></span><span class="c2"></span><span class="c3"></span>'
+            f'<img class="hero-icon" src="/icons/{a["icon"]}.png" alt="" width="140" height="140">'
+            f'<span class="hero-cap">{html.escape(a["category"])}</span><span class="hero-title">{html.escape(a["title"])}</span>'
+            f'<span class="hero-desc">{html.escape(a["short"])}</span>'
+            f'<div class="lockup"><img src="/icons/{a["icon"]}.png" alt="" width="46" height="46"><span><b><a href="/{n}/">{html.escape(a["title"])}</a></b>'
+            f'<small>{html.escape(a["publisher"])}</small></span>{get_button(a)}</div></div>')
+
+
+def page(title, active, body, v):
+    items = ''.join(f'<a href="{h}"' + (' aria-current="page"' if n == active else '') + f'>{gl(g)}{n}</a>' for n, g, h in NAV)
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
+            '<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#241d57">'
+            f'<title>{html.escape(title)} · tOS App Store</title>'
+            '<meta name="description" content="The App Store of tOS, on the web: the apps you can get, with a page for each.">'
+            '<link rel="icon" type="image/png" href="/icons/appstore.png">'
+            '<link rel="preload" href="/fonts/Inter-Regular.woff2" as="font" type="font/woff2" crossorigin>'
+                        f'<link rel="stylesheet" href="/tos.css?v={v}"><link rel="stylesheet" href="/app.css?v={v}"></head><body>'
+            '<a class="skip" href="#page">Skip to the page</a>'
+            '<div class="stage"><div class="window"><div class="titlebar glass"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="wtitle">App Store</span><span class="tspace"></span></div>'
+            '<div class="body"><aside class="side">'
+            f'<label class="search">{gl("search", "w")}<input id="q" type="search" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search the App Store"><button class="clear" type="button" aria-label="Clear">{gl("x")}</button></label>'
+            f'<nav class="nav" aria-label="App Store"><span class="pill" aria-hidden="true"></span>{items}</nav>'
+            f'<a class="account" href="https://tos.artfical.com"><span class="av">{gl("user-round")}</span>Get tOS</a></aside>'
+            f'<main class="page" id="page">{body}</main></div></div><div class="toast" role="status" aria-live="polite"></div></div>'
+            f'<script src="/app.js?v={v}"></script></body></html>')
 
 
 def main():
@@ -134,30 +190,77 @@ def main():
     os.makedirs(os.path.join(OUT, 'icons'), exist_ok=True)
     for k in icons:
         icon(k).save(os.path.join(OUT, 'icons', k + '.png'))
-    open(os.path.join(OUT, 'style.css'), 'w').write(CSS)
+    # the style sheet, the script, the tokens and the type
+    for src, dst in (('app.css', 'app.css'), ('app.js', 'app.js'), (os.path.join('..', 'site', 'assets', 'tos.css'), 'tos.css')):
+        shutil.copy(os.path.join(ASSETS, src), os.path.join(OUT, dst))
+    with open(os.path.join(OUT, 'app.css'), 'a') as f:        # the colours of each app's card (an inline style is not allowed on the host)
+        for name, (_, top, bot) in META.items():
+            f.write(f'.hero[data-app="{name}"] {{ background: {bot} linear-gradient(180deg, {top}, {bot}); }}\n')
+    shutil.copytree(os.path.join(ASSETS, '..', 'site', 'assets', 'fonts'), os.path.join(OUT, 'fonts'), dirs_exist_ok=True)
+    write_ui_icons(OUT)
+    h = hashlib.sha1()
+    for f in ('app.css', 'app.js', 'tos.css'):
+        h.update(open(os.path.join(OUT, f), 'rb').read())
+    v = h.hexdigest()[:8]
+    if os.path.exists(os.path.join(OUT, 'style.css')):
+        os.remove(os.path.join(OUT, 'style.css'))
     shutil.copy(STORE, os.path.join(OUT, 'store.txt'))
     if SHOTS and os.path.isdir(SHOTS):
         for d in os.listdir(SHOTS):
             src = os.path.join(SHOTS, d)
             if os.path.isdir(src):
                 shutil.copytree(src, os.path.join(OUT, 'shots', d), dirs_exist_ok=True)
-    rows = ''.join(
-        f'<a class="row" href="{a["name"]}/"><img src="icons/{a["icon"]}.png" alt=""><div class="t"><b>{html.escape(a["title"])}</b>'
-        f'<span>{html.escape(a["short"])}</span><small>{html.escape(a["category"])} · {html.escape(a["version"])} · {mb(a["size"])}</small></div>'
-        f'<div class="btn">Get</div></a>' for a in lst)
-    head = ('<header><img src="icons/appstore.png" alt=""><div><h1>App Store</h1><p class="sub">Apps for tOS · '
-            '<a href="https://tos.artfical.com" style="color:var(--accent)">tos.artfical.com</a></p></div></header>')
-    open(os.path.join(OUT, 'index.html'), 'w').write(page('App Store · tOS', head + rows + '<p class="note">Open the App Store in tOS (the blue arrow in the Dock) to install with one click, or type the command shown on an app\'s page in the Terminal.</p>'))
-    for a in lst:
-        d = os.path.join(OUT, a['name'])
+
+    def write(path, title, active, body, extra_css=''):
+        d = os.path.join(OUT, path)
         os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, 'index.html'), 'w', encoding='utf-8').write(page(title, active, body, v))
+
+    # Discover: the featured card, then the rest in two columns
+    feat = next((a for a in lst if a['name'] == 'firefox'), lst[0] if lst else None)
+    body = '<h1>Discover</h1>'
+    if feat:
+        body += hero(feat)
+        body += ('<div class="sub-row"><h2>Apps We Love</h2><a class="link" href="/develop/">See All</a></div><div class="rows">'
+                 + ''.join(row(a) for a in lst if a is not feat) + '</div>')
+    else:
+        body += empty('download', 'No apps yet.', 'Apps come from apps.artfical.com.')
+    body += '<p class="note">To install, open the App Store in tOS (the blue arrow in the Dock), or choose Get here to copy the command for the Terminal.</p>'
+    write('', 'Discover', 'Discover', body)
+    # the parts of the sidebar
+    for name, _, href in NAV[1:5]:
+        mine = [a for a in lst if section_of(a) == name]
+        b = f'<h1>{name}</h1>' + ('<div class="rows one">' + ''.join(row(a) for a in mine) + '</div>' if mine else empty('download', 'Nothing here yet', 'More apps arrive with the next updates.'))
+        write(href.strip('/'), name, name, b)
+    # categories
+    cats = []
+    for a in lst:
+        if a['category'] not in [c for c, _ in cats]:
+            cats.append((a['category'], 0))
+    counts = {c: sum(1 for a in lst if a['category'] == c) for c, _ in cats}
+    b = '<h1>Categories</h1>' + (''.join(
+        f'<a class="cat" href="/categories/{slug(c)}/"><span><b>{html.escape(c)}</b><small>{counts[c]} app{"" if counts[c] == 1 else "s"}</small></span>{gl("chevron-right", "g")}</a>' for c, _ in cats)
+        or empty('layout-grid', 'No categories yet', 'Apps are grouped here once the store has them.'))
+    write('categories', 'Categories', 'Categories', b)
+    for c, _ in cats:
+        b = f'<a class="back" href="/categories/">{gl("chevron-left", "a")}Back</a><h1>{html.escape(c)}</h1><div class="rows one">' + ''.join(row(a) for a in lst if a['category'] == c) + '</div>'
+        write('categories/' + slug(c), c, 'Categories', b)
+    # an app's page
+    for a in lst:
         shots = ''.join(f'<img src="{html.escape(s)}" alt="" loading="lazy">' for s in a['shots'])
-        body = (f'<a class="back" href="../">‹ All apps</a><div class="top"><img src="../icons/{a["icon"]}.png" alt=""><div>'
-                f'<h1>{html.escape(a["title"])}</h1><p class="sub">{html.escape(a["category"])} · version {html.escape(a["version"])} · {mb(a["size"])}'
-                + (f' · needs tOS build {a["min_build"]}' if a['min_build'] else '') + '</p></div></div>'
-                f'<p>{html.escape(a["text"])}</p><h3>Install</h3><p>In the App Store, click <b>Get</b>. Or in the Terminal:</p>'
-                f'<pre>sudo tpkg install {html.escape(a["name"])}</pre>' + (f'<div class="shots">{shots}</div>' if shots else ''))
-        open(os.path.join(d, 'index.html'), 'w').write(page(a['title'] + ' · tOS App Store', body, 1))
+        facts = [('Developer', a['publisher']), ('Category', a['category']), ('Version', a['version']), ('Size', mb(a['size'])), ('Language', 'EN')]
+        b = (f'<a class="back" href="/{slug(section_of(a))}/">{gl("chevron-left", "a")}Back</a>'
+             f'<div class="app-top"><img src="/icons/{a["icon"]}.png" alt="" width="120" height="120"><div><h1>{html.escape(a["title"])}</h1>'
+             f'<div class="d">{html.escape(a["short"])}</div><div class="by">{html.escape(a["publisher"])}</div>{get_button(a)}</div></div>'
+             '<div class="facts">' + ''.join(f'<div><small>{k}</small><b>{html.escape(v_)}</b></div>' for k, v_ in facts) + '</div>'
+             + (f'<h2 class="sect">Preview</h2><div class="shots wide">{shots}</div>' if shots else '')
+             + f'<h2 class="sect">Description</h2><p class="t">{html.escape(a["text"])}</p>'
+             f'<h2 class="sect">What’s New</h2><p class="t">Version {html.escape(a["version"])}</p>'
+             '<h2 class="sect">Information</h2><div class="info">'
+             f'<div><span>Seller</span>{html.escape(a["publisher"])}</div><div><span>Category</span>{html.escape(a["category"])}</div><div><span>Size</span>{mb(a["size"])}</div>'
+             + (f'<div><span>Needs</span>tOS build {a["min_build"]}</div>' if a['min_build'] else '') + '</div>'
+             f'<h2 class="sect">Install</h2><p class="t">In the App Store in tOS, choose <b>Get</b>. Or in the Terminal:</p><pre>sudo tpkg install {html.escape(a["name"])}</pre>')
+        write(a['name'], a['title'], section_of(a), b)
     json.dump(lst, open(os.path.join(OUT, 'apps.json'), 'w'), indent=1)
     print(len(lst), 'apps in', OUT)
 

@@ -1,37 +1,50 @@
-// Shared sidebar + "on this page" component for every /tos/* page.
-// Each page only needs <nav class="side" id="sideNav"></nav> and
-// <nav class="toc" id="tocNav"></nav> placeholders; this fills both in from
-// the tree below and from the current page's own headings, so no page has
-// to hand-maintain a nav list that would drift from the others over time.
+// The sidebar, the tabs and "On this page" of every /tos/* page. A page only has the empty <nav> and <div> placeholders; this fills them
+// from the tree below and from the page's own headings, so no page keeps a list of its own that could drift from the others.
+// Each of the three has one marker that glides (only transform and opacity move): the pill in the sidebar follows the pointer and goes
+// back to the page you are on; the underline of the tabs and the bar of the contents slide to the current one.
 
 var DOCS_NAV_TREE = /*NAV_TREE*/[];
 
-// Consolidates the sidebar's finer-grained sections into a small set of top
-// tabs (the sidebar stays the primary nav; this is a second, coarser way to
-// jump to the start of a broad area, matching each tab to whichever
-// sections belong under it).
+// The tabs are the coarse way to jump to the start of an area (the sidebar is the primary one).
 var DOCS_TAB_TREE = /*TAB_TREE*/[];
 
-function renderDocsTabBar(currentSection){
+function _docsReady(el){
+  // the first placement has no animation: the marker is where it belongs before anyone sees it
+  requestAnimationFrame(function(){ requestAnimationFrame(function(){ el.classList.add("glide-ready"); }); });
+}
+
+function renderDocsTabBar(currentArea){
   var mount = document.getElementById("tabBar");
   if (!mount) return;
   var html = "";
   DOCS_TAB_TREE.forEach(function(tab){
-    var active = tab.sections.indexOf(currentSection) !== -1;
-    html += '<a href="' + tab.href + '"' + (active ? ' class="active"' : "") + ">" + tab.label + "</a>";
+    var active = tab.sections.indexOf(currentArea) !== -1;
+    html += '<a href="' + tab.href + '"' + (active ? ' class="active" aria-current="page"' : "") + ">" + tab.label + "</a>";
   });
+  html += '<span class="tab-glide" aria-hidden="true"></span>';
   mount.innerHTML = html;
+  var glide = mount.querySelector(".tab-glide");
+  function place(a){
+    if (!a) { glide.style.opacity = 0; return; }
+    glide.style.opacity = 1;
+    glide.style.transform = "translateX(" + a.offsetLeft + "px) scaleX(" + a.offsetWidth + ")";
+  }
+  var active = mount.querySelector("a.active");
+  place(active);
+  _docsReady(glide);
+  mount.addEventListener("mouseover", function(e){ var a = e.target.closest("a"); if (a) place(a); });
+  mount.addEventListener("mouseleave", function(){ place(active); });
+  mount.addEventListener("focusin", function(e){ var a = e.target.closest("a"); if (a) place(a); });
+  mount.addEventListener("focusout", function(){ place(active); });
+  if (active && active.scrollIntoView) { var bar = mount.parentNode; bar.scrollLeft = Math.max(0, active.offsetLeft - 24); }
 }
 
 function _docsChevronSvg(){
-  return '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 6 15 12 9 18"/></svg>';
+  return '<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/></svg>';
 }
 
 function _docsIsCurrentOrSubpage(href, current){
-  // A topic sub-page (/tos/<parent>--<topic>) isn't a row of its own in
-  // this tree -- there would be far too many to list -- so its parent hub
-  // page's row is highlighted instead, keeping the sidebar's sense of
-  // "where am I" intact while drilled into a topic.
+  // A topic page (/tos/<parent>--<topic>) has no row of its own: its parent's row is the one that is highlighted.
   if (href === current) return true;
   var parentSlug = href === "/tos" ? "index" : href.replace("/tos/", "");
   return current.indexOf("/tos/" + parentSlug + "--") === 0;
@@ -41,43 +54,66 @@ function renderDocsSidebar(){
   var mount = document.getElementById("sideNav");
   if (!mount) return;
   var current = window.location.pathname.replace(/\/$/, "") || "/tos";
-  var html = "";
+  var html = '<div class="side-inner"><span class="side-glide" aria-hidden="true"></span>';
 
   DOCS_NAV_TREE.forEach(function(node){
     html += '<div class="grp-section-label">' + node.section + "</div>";
-    html += '<div class="single">';
     node.items.forEach(function(it){
       if (it.children && it.children.length) {
         var childActive = it.children.some(function(c){ return c.href === current; });
         var isCurrent = it.href === current;
         var open = childActive || isCurrent;
         html += '<div class="grp' + (open ? " open" : "") + '">';
-        html += '  <div class="grp-row' + (isCurrent ? " current" : "") + '">';
-        html += '    <a class="grp-link" href="' + it.href + '">' + it.label + "</a>";
-        html += '    <button class="grp-toggle" type="button" aria-label="Toggle ' + it.label + '">' + _docsChevronSvg() + "</button>";
-        html += "  </div>";
-        html += '  <div class="grp-children"><div class="grp-children-inner">';
-        it.children.forEach(function(c){
-          html += '<a href="' + c.href + '"' + (c.href === current ? ' class="active"' : "") + ">" + c.label + "</a>";
-        });
-        html += "  </div></div>";
+        html += '<div class="grp-row' + (isCurrent ? " current" : "") + '">';
+        html += '<a class="grp-link' + (isCurrent ? " active" : "") + '" href="' + it.href + '"' + (isCurrent ? ' aria-current="page"' : "") + ">" + it.label + "</a>";
+        html += '<button class="grp-toggle" type="button" aria-expanded="' + (open ? "true" : "false") + '" aria-label="' + it.label + ' pages">' + _docsChevronSvg() + "</button>";
         html += "</div>";
+        html += '<div class="grp-children">';
+        it.children.forEach(function(c){
+          var on = c.href === current;
+          html += '<a href="' + c.href + '"' + (on ? ' class="active" aria-current="page"' : "") + ">" + c.label + "</a>";
+        });
+        html += "</div></div>";
       } else {
-        html += '<a href="' + it.href + '"' + (_docsIsCurrentOrSubpage(it.href, current) ? ' class="active"' : "") + ">" + it.label + "</a>";
+        var on2 = _docsIsCurrentOrSubpage(it.href, current);
+        html += '<a href="' + it.href + '" title="' + it.label + '"' + (on2 ? ' class="active" aria-current="page"' : "") + ">" + it.label + "</a>";
       }
     });
-    html += "</div>";
   });
-
+  html += "</div>";
   mount.innerHTML = html;
 
-  mount.querySelectorAll(".grp-toggle").forEach(function(btn){
+  var inner = mount.querySelector(".side-inner");
+  var glide = mount.querySelector(".side-glide");
+  function rowOf(el){ return el && (el.closest(".grp-row") || el.closest("a")); }
+  function place(row){
+    if (!row || row.offsetParent === null) { glide.style.opacity = 0; return; }
+    glide.style.opacity = 1;
+    glide.style.transform = "translateY(" + (row.getBoundingClientRect().top - inner.getBoundingClientRect().top) + "px)";
+  }
+  function activeRow(){ return rowOf(inner.querySelector("a.active")); }
+  place(activeRow());
+  _docsReady(glide);
+  inner.addEventListener("mouseover", function(e){ var r = rowOf(e.target); if (r) place(r); });
+  inner.addEventListener("mouseleave", function(){ place(activeRow()); });
+  inner.addEventListener("focusin", function(e){ var r = rowOf(e.target); if (r) place(r); });
+  inner.addEventListener("focusout", function(){ place(activeRow()); });
+
+  inner.querySelectorAll(".grp-toggle").forEach(function(btn){
     btn.addEventListener("click", function(){
-      btn.closest(".grp").classList.toggle("open");
+      var grp = btn.closest(".grp");
+      grp.classList.toggle("open");
+      btn.setAttribute("aria-expanded", grp.classList.contains("open") ? "true" : "false");
+      glide.classList.remove("glide-ready");                  // the rows moved: the pill jumps to its place, it does not travel
+      place(activeRow());
+      _docsReady(glide);
     });
   });
-  var act = mount.querySelector("a.active, .grp-row.current");
-  if (act && act.scrollIntoView && window.innerWidth > 820) { try { act.scrollIntoView({block: "center"}); } catch (e) {} }
+  var act = inner.querySelector("a.active");
+  if (act && window.innerWidth > 820) {
+    var r = act.getBoundingClientRect(), n = mount.getBoundingClientRect();
+    if (r.top < n.top || r.bottom > n.bottom) mount.scrollTop += r.top - n.top - n.height / 2;
+  }
 }
 
 function _docsSlugify(text, used){
@@ -93,13 +129,11 @@ function renderDocsToc(){
   var content = document.querySelector("main.content");
   if (!tocMount || !content) return;
 
-  // Every h2 and h3 in the page becomes its own "on this page" entry, h3
-  // nested under whichever h2 precedes it, matching how the page actually
-  // reads rather than only showing one entry per top-level section.
+  // every h2 and h3 is an entry, an h3 under the h2 before it
   var headings = Array.from(content.querySelectorAll("h2, h3")).filter(function(h){
-    return !h.closest(".diagram-card, pre, .callout");
+    return !h.closest(".diagram, pre, .callout");
   });
-  if (headings.length === 0) { tocMount.style.display = "none"; return; }
+  if (headings.length < 2) { tocMount.style.display = "none"; return; }
 
   var used = {};
   headings.forEach(function(h){
@@ -107,33 +141,44 @@ function renderDocsToc(){
     else used[h.id] = true;
   });
 
-  var html = '<div class="toc-h">On this page</div>';
+  var html = '<div class="toc-h">On this page</div><div class="toc-inner"><span class="toc-glide" aria-hidden="true"></span>';
   headings.forEach(function(h){
-    var cls = h.tagName === "H3" ? ' class="sub"' : "";
-    html += '<a href="#' + h.id + '"' + cls + ">" + h.textContent + "</a>";
+    html += '<a href="#' + h.id + '"' + (h.tagName === "H3" ? ' class="sub"' : "") + ">" + h.textContent + "</a>";
   });
+  html += "</div>";
   tocMount.innerHTML = html;
 
-  var links = Array.from(tocMount.querySelectorAll("a"));
+  var inner = tocMount.querySelector(".toc-inner");
+  var glide = tocMount.querySelector(".toc-glide");
+  var links = Array.from(inner.querySelectorAll("a"));
+  var shown = null;
   function setActive(id){
-    links.forEach(function(a){ a.classList.toggle("active", a.getAttribute("href") === "#" + id); });
+    if (id === shown) return;
+    shown = id;
+    var cur = null;
+    links.forEach(function(a){ var on = a.getAttribute("href") === "#" + id; a.classList.toggle("active", on); if (on) cur = a; });
+    if (!cur) { glide.style.opacity = 0; return; }
+    glide.style.opacity = 1;
+    glide.style.transform = "translateY(" + cur.offsetTop + "px) scaleY(" + cur.offsetHeight + ")";
   }
 
-  // Heading-to-heading gaps vary too much in height for IntersectionObserver
-  // to give a clean single "current" section (a short one can enter and
-  // leave the viewport between scroll ticks); tracking the last heading
-  // whose top has scrolled past a fixed offset is steadier here.
-  var onScroll = function(){
-    var offset = 96;
-    var current = headings[0];
-    for (var i = 0; i < headings.length; i++){
-      if (headings[i].getBoundingClientRect().top - offset <= 0) current = headings[i];
-      else break;
-    }
-    setActive(current.id);
-  };
+  // The last heading whose top has gone past a fixed line is the current one (short sections can enter and leave an IntersectionObserver between two ticks).
+  var ticking = false;
+  function onScroll(){
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(function(){
+      ticking = false;
+      var line = 120, current = headings[0];
+      for (var i = 0; i < headings.length; i++){
+        if (headings[i].getBoundingClientRect().top - line <= 0) current = headings[i]; else break;
+      }
+      setActive(current.id);
+    });
+  }
   window.addEventListener("scroll", onScroll, { passive: true });
   onScroll();
+  _docsReady(glide);
 }
 
 function renderDocsCopyButton(){
@@ -147,7 +192,7 @@ function renderDocsCopyButton(){
   var btn = document.createElement("button");
   btn.type = "button";
   btn.className = "copy-page-btn";
-  var originalHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copy page</span>';
+  var originalHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>Copy page</span>';
   btn.innerHTML = originalHTML;
   row.appendChild(btn);
 
@@ -155,7 +200,7 @@ function renderDocsCopyButton(){
     var article = document.querySelector("main.content");
     var text = article ? article.innerText.trim() : document.title;
     var done = function(){
-      btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg><span>Copied</span>';
+      btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg><span>Copied</span>';
       setTimeout(function(){ btn.innerHTML = originalHTML; }, 1500);
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -172,15 +217,22 @@ function renderDocsCopyButton(){
 
 document.addEventListener("DOMContentLoaded", function(){
   var mb = document.getElementById("menuBtn");
+  function setNav(open){
+    document.body.classList.toggle("nav-open", open);
+    if (mb) mb.setAttribute("aria-expanded", open ? "true" : "false");
+  }
   if (mb) {
-    mb.addEventListener("click", function(){ document.body.classList.toggle("nav-open"); });
+    mb.addEventListener("click", function(){ setNav(!document.body.classList.contains("nav-open")); });
     document.addEventListener("click", function(e){
-      if (document.body.classList.contains("nav-open") && !e.target.closest("nav.side") && e.target !== mb) document.body.classList.remove("nav-open");
+      if (document.body.classList.contains("nav-open") && !e.target.closest("nav.side") && !e.target.closest("#menuBtn")) setNav(false);
+    });
+    document.addEventListener("keydown", function(e){
+      if (e.key === "Escape" && document.body.classList.contains("nav-open")) { setNav(false); mb.focus(); }
     });
   }
   renderDocsSidebar();
   renderDocsToc();
   renderDocsCopyButton();
-  var kicker = document.querySelector("main.content .kicker");
-  renderDocsTabBar(kicker ? kicker.textContent.trim() : "");
+  var sec = document.querySelector("main.content .doc-section");
+  renderDocsTabBar(sec ? (sec.getAttribute("data-area") || "") : "");
 });
