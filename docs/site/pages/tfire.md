@@ -173,3 +173,8 @@ A link to a file that is not a page (a zip archive, a PDF, a text file) is **dow
 
 - Downloads end up in Files: [Files](/tos/files-app).
 - For tools that fetch pages from the Terminal, see [Networking](/tos/networking).
+
+## Links to the App Store
+
+On [apps.artfical.com](https://apps.artfical.com), **Get** in tFire opens the App Store of your system, in front of tFire, on that app's page; there you choose **Get** again to install it (tOS asks for the password). The link is `tos-store:<app>`, and only pages of apps.artfical.com, docs.artfical.com and tos.artfical.com can use it.
+

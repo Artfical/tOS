@@ -118,7 +118,7 @@ The log (`dmesg`) shows `gfx:` lines every two seconds while the desktop draws, 
 
 ## Glass
 
-The top bar, the Dock, menus, Spotlight, the window switcher, the password sheet, tooltips, notifications and window title bars are made of one clear glass: what is behind them shows through, bright parts are dimmed so the writing stays readable, and the edge catches the light. **Reduce Transparency** turns glass into an opaque surface and **Increase Contrast** gives it an outline.
+The top bar, the Dock, menus, Spotlight, the window switcher, the password sheet, tooltips, notifications, window title bars, the Launchpad (a sheet of glass for the apps) and Mission Control (glass under the Spaces, and under the title of each window) are made of one clear glass: what is behind them shows through, bright parts are dimmed so the writing stays readable, and the edge catches the light. **Reduce Transparency** turns glass into an opaque surface and **Increase Contrast** gives it an outline.
 
 ## Rearranging the Dock
 
