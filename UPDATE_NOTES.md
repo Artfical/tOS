@@ -8,6 +8,10 @@
 - Two sounds of tOS's own for taking an icon out of the Dock and for the Trash (they play when the interface sounds are on: the speaker in the top bar).
 - A window that is taller than the room between the top bar and the Dock is made shorter: it no longer goes under the Dock.
 
+- Drawing is smoother: the desktop draws up to 60 frames a second (it waited three times as long as a frame took before), only the rows of the screen that changed are sent to the display, glass blurs a smaller picture, and glass that has not changed is kept instead of worked out again.
+- virtio-gpu: on QEMU with `-vga virtio` (and other hosts with a virtio-gpu) the desktop has a display driver of its own, with the pointer moved by the host.
+- VMware SVGA II and VirtualBox VMSVGA: the pointer is the display's own when the device has one, and the desktop falls back to drawing it when not. (This is new and not yet tried on a real VMware or VirtualBox: tell us if the pointer misbehaves.)
+
 ## settings | New
 - Settings > Animations: for each kind of motion (page change, selection, card press, Get button) the options side by side; point at one and a preview fades in and plays. Reduce motion makes things change with a quick fade instead of moving.
 
@@ -17,4 +21,4 @@
 ## desktop | Developers
 - Material Lab (in the launcher) shows the glass in its looks, two drops that merge and split, and the press feedback side by side; it is the test bench of the design.
 - ani.artfical.com has a video of every animation and the previews. `tools/gen_ani_site.py` makes the site; `tools/ds_selftest.c` checks the spring and easing code on the host.
-- The MicroPython heap is 496 MB (it pays for the code the design added, so the kernel still ends where Software Update can restart into it).
+- The MicroPython heap is 495 MB (it pays for the code the design added, so the kernel still ends where Software Update can restart into it).

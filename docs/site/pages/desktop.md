@@ -100,6 +100,18 @@ tOS plays short sounds when you open or close a window and when you click a menu
 
 The desktop starts at 1280x720. Settings, Displays lists the sizes your display supports: 1024x768, 1280x720, 1366x768, 1600x900 and 1920x1080.
 
+## Displays and drawing
+
+The desktop is drawn by the processor (there is no 3D acceleration), up to 60 frames a second; only the rows of the screen that changed are sent to the display. tOS has drivers for the displays virtual machines give it:
+
+| Display | What tOS does |
+|---|---|
+| QEMU `-vga std`, VirtualBox VBoxVGA | A VBE framebuffer; the pointer is drawn by tOS |
+| QEMU `-vga virtio` (virtio-gpu) | A 2D display of its own: changed rectangles are sent to the host, and the pointer is moved by the host |
+| VMware SVGA II, VirtualBox VMSVGA | A framebuffer with updates; the pointer is the display's own when the device has one (not yet tried on real VMware or VirtualBox) |
+
+The log (`dmesg`) shows `gfx:` lines every two seconds while the desktop draws, with what a frame costs.
+
 ## Next
 
 [The apps](/tos/apps) lists everything the desktop comes with, and [Files](/tos/files-app) explains the file manager.
