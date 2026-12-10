@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+#include <stdarg.h>
 
 typedef struct {
     snd_pcm_ioplug_t io;
@@ -29,9 +30,21 @@ typedef struct {
     int have_last;
 } tos_t;
 
-static int tos_start(snd_pcm_ioplug_t *io) { (void)io; if (getenv("TOS_ALSA_DEBUG")) fprintf(stderr, "tos plugin: start\n"); return 0; }
+static FILE *dbglog;
+static int dbg_on(void) { return getenv("TOS_ALSA_DEBUG") || access("/tmp/tos-alsa-debug", F_OK) == 0; }
+static void dlog(const char *fmt, ...)
+{
+    if (!dbg_on()) return;
+    char buf[256];
+    va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
+    if (!dbglog) dbglog = fopen("/tmp/alsa-tos.log", "a");
+    if (dbglog) { fputs(buf, dbglog); fflush(dbglog); }
+    fputs(buf, stderr); fflush(stderr);
+}
+#define DBG(...) do { if (dbg_on()) dlog(__VA_ARGS__); } while (0)
+static int tos_start(snd_pcm_ioplug_t *io) { (void)io; DBG("start\n"); return 0; }
 static int tos_stop(snd_pcm_ioplug_t *io) { (void)io; return 0; }
-static int tos_prepare(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; t->hw = 0; t->have_last = 0; if (getenv("TOS_ALSA_DEBUG")) fprintf(stderr, "tos plugin: rate %u channels %u format %d\n", io->rate, io->channels, (int)io->format); return 0; }
+static int tos_prepare(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; t->hw = 0; t->have_last = 0; DBG("prepare rate %u channels %u format %d period %lu buffer %lu\n", io->rate, io->channels, (int)io->format, (unsigned long)io->period_size, (unsigned long)io->buffer_size); return 0; }
 static int tos_drain(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; ioctl(t->fd, 0x5001 /* SNDCTL_DSP_SYNC: what waits in the card's buffer is played */, 0); return 0; }
 
 static snd_pcm_sframes_t tos_pointer(snd_pcm_ioplug_t *io)
@@ -71,7 +84,7 @@ static int write_all(int fd, const void *b, size_t n)
 static snd_pcm_sframes_t tos_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channel_area_t *areas, snd_pcm_uframes_t offset, snd_pcm_uframes_t size)
 {
     tos_t *t = io->private_data;
-    { static int first = 1; if (first && getenv("TOS_ALSA_DEBUG")) { first = 0; fprintf(stderr, "tos plugin: first transfer %lu frames\n", (unsigned long)size); } }
+    { static int first = 1; if (first) { first = 0; DBG("first transfer %lu frames (format %d rate %u ch %u)\n", (unsigned long)size, (int)io->format, io->rate, io->channels); } }
     const unsigned ch = io->channels;
     const unsigned bytes = (unsigned)snd_pcm_format_physical_width(io->format) / 8 * ch;
     const char *in = (const char *)areas->addr + (areas->first + areas->step * offset) / 8;
@@ -101,14 +114,15 @@ static snd_pcm_sframes_t tos_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channe
         t->last[0] = cur[0]; t->last[1] = cur[1];
         i++;
     }
-    if (n && write_all(t->fd, out, (size_t)n * 4) < 0) return -EIO;
+    if (n && write_all(t->fd, out, (size_t)n * 4) < 0) { DBG("write /dev/dsp failed errno %d\n", errno); return -EIO; }
     t->hw += size;
+    { static int shown; if (dbg_on() && shown++ < 3) DBG("transfer %lu in -> hw %lu\n", (unsigned long)size, (unsigned long)t->hw); }
     return (snd_pcm_sframes_t)size;
 }
 
 static int tos_close(snd_pcm_ioplug_t *io)
 {
-    if (getenv("TOS_ALSA_DEBUG")) fprintf(stderr, "tos plugin: close\n");
+    DBG("close\n");
     tos_t *t = io->private_data;
     if (t->fd >= 0) close(t->fd);
     if (t->nullfd >= 0) close(t->nullfd);
@@ -126,7 +140,7 @@ static const snd_pcm_ioplug_callback_t tos_cb = {
     .close = tos_close,
 };
 
-static void dbg(const char *what, int v) { if (getenv("TOS_ALSA_DEBUG")) fprintf(stderr, "tos plugin: %s %d\n", what, v); }
+static void dbg(const char *what, int v) { DBG("%s %d\n", what, v); }
 
 SND_PCM_PLUGIN_DEFINE_FUNC(tos)
 {

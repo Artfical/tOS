@@ -50,6 +50,9 @@ static uint8_t mouse_read(void)
 
 static int mouse_packet_phase = 0;
 static uint8_t mouse_packet[4];
+static int syn_abs;                       /* a Synaptics pad in absolute mode: 6-byte packets, where the finger is */
+static uint8_t syn_pkt[6];
+static int syn_phase;
 static int mouse_has_wheel = 0;
 static volatile int mouse_wheel_accum = 0;
 
@@ -131,6 +134,21 @@ static void mouse_process_packet(void)
     }
 }
 
+static void syn_abs_packet(void)
+{
+    syn_abs_t st;
+    if (!synaptics_abs_decode(syn_pkt, &st)) return;
+    if (st.contact) {                                  /* the pointer is where the finger is */
+        int nx = st.x * max_x / 1000, ny = st.y * max_y / 1000;
+        mouse_x = nx < 0 ? 0 : nx >= max_x ? max_x - 1 : nx;
+        mouse_y = ny < 0 ? 0 : ny >= max_y ? max_y - 1 : ny;
+        accum_dx = accum_dy = 0;
+    }
+    mouse_buttons = (st.left ? 1 : 0) | (st.right ? 2 : 0);
+    if (st.left && !mouse_click_pending) { mouse_click_pending = 1; click_x = mouse_x; click_y = mouse_y; }
+    if (st.right && !mouse_rclick_pending) { mouse_rclick_pending = 1; rclick_x = mouse_x; rclick_y = mouse_y; }
+}
+
 static void mouse_callback(registers_t *regs)
 {
     (void)regs;
@@ -139,6 +157,16 @@ static void mouse_callback(registers_t *regs)
     if (!(status & 0x20)) return;
 
     uint8_t data = inb(MOUSE_PORT);
+
+    if (syn_abs) {                                     /* a Synaptics absolute packet: six bytes, sync bits at 0 and 3 */
+        if (!synaptics_abs_byte_ok(syn_phase, data)) {
+            syn_phase = 0;
+            if (!synaptics_abs_byte_ok(0, data)) return;
+        }
+        syn_pkt[syn_phase++] = data;
+        if (syn_phase == 6) { syn_phase = 0; syn_abs_packet(); }
+        return;
+    }
 
     switch (mouse_packet_phase) {
         case 0:
@@ -188,8 +216,9 @@ static void mouse_enable_irq12(void)
    enabled, since they can't be validated without real hardware. */
 static void detect_touchpad(void)
 {
-    if (synaptics_detect()) {
-        terminal_writestring("mouse: Synaptics TouchPad detected\n");
+    if (synaptics_detect() && synaptics_try_absolute()) {
+        syn_abs = 1;
+        terminal_writestring("mouse: Synaptics TouchPad (absolute mode)\n");
     } else if (alps_detect()) {
         terminal_writestring("mouse: ALPS TouchPad detected\n");
     } else if (elantech_detect()) {
@@ -238,8 +267,10 @@ void mouse_init(void)
 
     detect_touchpad();
 
-    mouse_has_wheel = mouse_detect_wheel();
-    if (mouse_has_wheel) terminal_writestring("mouse: scroll wheel detected\n");
+    if (!syn_abs) {
+        mouse_has_wheel = mouse_detect_wheel();
+        if (mouse_has_wheel) terminal_writestring("mouse: scroll wheel detected\n");
+    }
 
     mouse_write(0xF4);
     mouse_read();
