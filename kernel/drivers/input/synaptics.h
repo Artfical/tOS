@@ -1,3 +1,6 @@
+/* Synaptics PS/2 touchpad interface. The protocol follows Linux's psmouse
+ * Synaptics driver (GPL-2.0-only; see LICENSE-GPL-2.0 next to synaptics.c).
+ * SPDX-License-Identifier: GPL-2.0-only */
 #ifndef TOS_SYNAPTICS_H
 #define TOS_SYNAPTICS_H
 
