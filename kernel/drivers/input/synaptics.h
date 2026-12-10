@@ -16,6 +16,7 @@ void synaptics_shutdown(void);
 typedef struct {
     int x, y;        /* 0..1000 across the pad (y already inverted: 0 at the top edge) */
     int contact;     /* a finger is down */
+    int fingers;     /* how many (0 when none; 2 and 3 only on multifinger pads) */
     int left, right; /* the buttons (a clickpad's press counts as left) */
 } syn_abs_t;
 

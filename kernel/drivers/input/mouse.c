@@ -8,6 +8,7 @@
 #include "alps.h"
 #include "elantech.h"
 #include "trackpoint.h"
+#include "debugmon.h"
 
 #define MOUSE_IRQ 12
 #define MOUSE_PORT 0x60
@@ -51,6 +52,9 @@ static uint8_t mouse_read(void)
 static int mouse_packet_phase = 0;
 static uint8_t mouse_packet[4];
 static int syn_abs;                       /* a Synaptics pad in absolute mode: 6-byte packets, where the finger is */
+static int gesture_pending;               /* a three-finger swipe, for mouse_get_gesture() */
+static int gest_on, gest_fired, gest_x0, gest_y0;
+static uint32_t gest_t0;
 static uint8_t syn_pkt[6];
 static int syn_phase;
 static int mouse_has_wheel = 0;
@@ -138,6 +142,17 @@ static void syn_abs_packet(void)
 {
     syn_abs_t st;
     if (!synaptics_abs_decode(syn_pkt, &st)) return;
+    if (st.fingers >= 3) {                               /* three fingers: a swipe, like on macOS; the pointer stays put */
+        if (!gest_on) { gest_on = 1; gest_fired = 0; gest_x0 = st.x; gest_y0 = st.y; gest_t0 = debugmon_uptime_ms(); }
+        else if (!gest_fired && debugmon_uptime_ms() - gest_t0 < 1500) {
+            int dx = st.x - gest_x0, dy = st.y - gest_y0;
+            int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+            if (adx > 170 && adx > ady) { gesture_pending = dx < 0 ? 1 : 2; gest_fired = 1; }
+            else if (ady > 170 && ady > adx && dy < 0) { gesture_pending = 3; gest_fired = 1; }
+        }
+        return;
+    }
+    gest_on = 0;
     if (st.contact) {                                  /* the pointer is where the finger is */
         int nx = st.x * max_x / 1000, ny = st.y * max_y / 1000;
         mouse_x = nx < 0 ? 0 : nx >= max_x ? max_x - 1 : nx;
@@ -334,6 +349,13 @@ int mouse_get_rclick(int *x, int *y)
     if (y) *y = rclick_y;
     mouse_rclick_pending = 0;
     return 1;
+}
+
+int mouse_get_gesture(void)
+{
+    int g = gesture_pending;
+    gesture_pending = 0;
+    return g;
 }
 
 int mouse_get_wheel_delta(void)

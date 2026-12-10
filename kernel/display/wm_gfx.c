@@ -4095,6 +4095,11 @@ void wm_gfx_tick(void)
             open_menu(MENU_CTX, mx, my);
     }
 
+    int gest = mouse_get_gesture();                       /* three-finger swipes on a touchpad */
+    if (gest == 1) space_switch(cur_space + 1);
+    else if (gest == 2) space_switch(cur_space - 1);
+    else if (gest == 3) mc_open();
+
     int wheel = mouse_get_wheel_delta();
     if (wheel) {
         window_t *u = window_at(mx, my);

@@ -109,7 +109,7 @@ void synaptics_shutdown(void)
 #define X_MAX_POSITIVE 8176
 #define Y_MAX_POSITIVE 8176
 
-static int abs_on, newabs, clickpad;
+static int abs_on, newabs, clickpad, multifinger, has_agm;
 
 static void set_rate(uint8_t rate)
 {
@@ -140,13 +140,15 @@ int synaptics_try_absolute(void)
     if (extended && ((caps >> 20) & 7) >= 4)
         ext0c = syn_query(SYN_QUE_EXT_CAPAB_0C);
     clickpad = !!(ext0c & (1u << 20));                        /* SYN_CAP_CLICKPAD */
+    multifinger = !!(caps & (1u << 1));                       /* SYN_CAP_MULTIFINGER */
+    has_agm = !!(ext0c & ((1u << 19) | (1u << 11)));          /* SYN_CAP_ADV_GESTURE / IMAGE_SENSOR */
 
     set_rate(80);                                             /* high-rate packets */
     uint8_t mode = SYN_BIT_ABSOLUTE_MODE | SYN_BIT_HIGH_RATE | (extended ? SYN_BIT_W_MODE : 0);
     if ((identity & 0x0F) >= 4) mode |= SYN_BIT_DISABLE_GESTURE;   /* SYN_ID_MAJOR >= 4 (as Linux) */
     mode_cmd(mode);
 
-    if (ext0c & ((1u << 19) | (1u << 11))) {                  /* advanced gesture / image sensor */
+    if (has_agm) {
         sliced_command(SYN_QUE_MODEL);
         set_rate(0xC8);
     }
@@ -176,8 +178,10 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 int synaptics_abs_decode(const uint8_t buf[6], syn_abs_t *out)
 {
     for (int i = 0; i < 6; i++) if (!synaptics_abs_byte_ok(i, buf[i])) return 0;
-    int x, y, z, left, right;
+    int x, y, z, w, left, right;
     if (newabs) {
+        w = (((buf[0] & 0x30) >> 2) | ((buf[0] & 0x04) >> 1) | ((buf[3] & 0x04) >> 2));
+        if (has_agm && w == 2) return 0;                      /* an advanced-gesture packet (a second contact): not the primary position */
         x = (((buf[3] & 0x10) << 8) | ((buf[1] & 0x0f) << 8) | buf[4]);
         y = (((buf[3] & 0x20) << 7) | ((buf[1] & 0xf0) << 4) | buf[5]);
         z = buf[2];
@@ -188,6 +192,7 @@ int synaptics_abs_decode(const uint8_t buf[6], syn_abs_t *out)
         x = (((buf[1] & 0x1f) << 8) | buf[2]);
         y = (((buf[4] & 0x1f) << 8) | buf[5]);
         z = (((buf[0] & 0x30) << 2) | (buf[3] & 0x3F));
+        w = (((buf[1] & 0x80) >> 4) | ((buf[0] & 0x04) >> 1));
         left = (buf[0] & 0x01) != 0;
         right = (buf[0] & 0x02) != 0;
     }
@@ -199,6 +204,7 @@ int synaptics_abs_decode(const uint8_t buf[6], syn_abs_t *out)
     out->x = (clampi(x, XMIN_NOMINAL, XMAX_NOMINAL) - XMIN_NOMINAL) * 1000 / (XMAX_NOMINAL - XMIN_NOMINAL);
     out->y = (clampi(y, YMIN_NOMINAL, YMAX_NOMINAL) - YMIN_NOMINAL) * 1000 / (YMAX_NOMINAL - YMIN_NOMINAL);
     out->contact = z > 0 && x > 1;
+    out->fingers = !out->contact ? 0 : (multifinger && w <= 1) ? w + 2 : 1;
     out->left = left;
     out->right = right;
     return 1;
