@@ -32,16 +32,17 @@ typedef struct {
 
 static FILE *dbglog;
 static int dbg_on(void) { return getenv("TOS_ALSA_DEBUG") || access("/tmp/tos-alsa-debug", F_OK) == 0; }
+/* every line goes to /tmp/alsa-tos.log (a few per stream: opening, preparing, the first transfers);
+ * to stderr only when debugging is on (the environment variable, or the file /tmp/tos-alsa-debug exists) */
 static void dlog(const char *fmt, ...)
 {
-    if (!dbg_on()) return;
     char buf[256];
     va_list ap; va_start(ap, fmt); vsnprintf(buf, sizeof buf, fmt, ap); va_end(ap);
     if (!dbglog) dbglog = fopen("/tmp/alsa-tos.log", "a");
     if (dbglog) { fputs(buf, dbglog); fflush(dbglog); }
-    fputs(buf, stderr); fflush(stderr);
+    if (dbg_on()) { fputs(buf, stderr); fflush(stderr); }
 }
-#define DBG(...) do { if (dbg_on()) dlog(__VA_ARGS__); } while (0)
+#define DBG(...) dlog(__VA_ARGS__)
 static int tos_start(snd_pcm_ioplug_t *io) { (void)io; DBG("start\n"); return 0; }
 static int tos_stop(snd_pcm_ioplug_t *io) { (void)io; return 0; }
 static int tos_prepare(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; t->hw = 0; t->have_last = 0; DBG("prepare rate %u channels %u format %d period %lu buffer %lu\n", io->rate, io->channels, (int)io->format, (unsigned long)io->period_size, (unsigned long)io->buffer_size); return 0; }
@@ -116,7 +117,7 @@ static snd_pcm_sframes_t tos_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channe
     }
     if (n && write_all(t->fd, out, (size_t)n * 4) < 0) { DBG("write /dev/dsp failed errno %d\n", errno); return -EIO; }
     t->hw += size;
-    { static int shown; if (dbg_on() && shown++ < 3) DBG("transfer %lu in -> hw %lu\n", (unsigned long)size, (unsigned long)t->hw); }
+    { static int shown; if (shown++ < 3) DBG("transfer %lu in -> hw %lu\n", (unsigned long)size, (unsigned long)t->hw); }
     return (snd_pcm_sframes_t)size;
 }
 
