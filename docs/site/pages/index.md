@@ -59,7 +59,7 @@ See [Games and demos](/tos/games).
 | Linux layer | Runs Linux ELF programs (64-bit and 32-bit), with `/proc`, pseudo-terminals, shared memory, timers and `epoll` |
 | File systems | A RAM file system, tFS (tOS's own), FAT16/32, exFAT, ext2/3/4, NTFS, Btrfs and XFS, with Linux-style permissions |
 | Network | IPv4 and IPv6, TCP, UDP, SCTP, DCCP, TLS 1.2, DHCP, DNS, a firewall with NAT, VLANs, bridges, tunnels |
-| Drivers | Network cards (virtio, E1000, RTL8139, PCnet, NE2000), IDE, AHCI, NVMe, USB storage, PS/2 keyboard and mouse, Sound Blaster 16 and AC97 audio, a VBE framebuffer, VMware SVGA II and virtio-gpu displays |
+| Drivers | Network cards (virtio, E1000, RTL8139, PCnet, NE2000), IDE, AHCI, NVMe, USB storage, PS/2 keyboard and mouse, Sound Blaster 16 and AC97 audio, a VBE framebuffer, VMware SVGA II and virtio-gpu displays, a Synaptics PS/2 touchpad |
 | Desktop | A window manager, a dock, Files, Settings, Terminal, Paint, Notepad and more |
 | tFire | The web browser |
 | Scripting | MicroPython and T# in the kernel, with an API to the desktop |

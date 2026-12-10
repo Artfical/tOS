@@ -101,6 +101,10 @@
         {
           "slug": "network-tools",
           "label": "Network tools"
+        },
+        {
+          "slug": "drivers",
+          "label": "Drivers"
         }
       ]
     },
