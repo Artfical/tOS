@@ -75,6 +75,10 @@ On a machine where tOS is not installed, it starts with its boot screen and then
 
 ![The boot animation, from the logo to Recovery](video:boot-animation.mp4)
 
+## Terms and privacy
+
+Before you install tOS or try it, Recovery shows the **Terms of Service**, the **Privacy Policy** and the **End User Licence Agreement (EULA)** of tOS. Read them in the three tabs (the texts are inside the image, so this works offline), tick **I have read and accept**, and **Continue** turns on. Without that tick neither Install tOS nor Try tOS goes on. The same texts are online at [artfical.com/legal](https://artfical.com/legal).
+
 ## Updating
 
 An installed tOS updates itself: **Software Update** (in Settings) downloads a newer build, and tOS starts it. You can also download a newer image from the Releases page and install it again.

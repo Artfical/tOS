@@ -12,13 +12,18 @@
  * coloured icons below, and on the right grouped rows with switches and segmented controls.
  */
 
-enum { S_NETWORK, S_APPEARANCE, S_ANIMATIONS, S_DESKTOP, S_DISPLAYS, S_MOUSE, S_USERS, S_GENERAL, S_SERVICES, S_UPDATE, S_COUNT };
-static const char *const sec_name[S_COUNT] = { "Network", "Appearance", "Animations", "Desktop & Dock", "Displays", "Mouse", "Users & Groups", "General", "Services", "Software Update" };
+enum { S_NETWORK, S_APPEARANCE, S_ANIMATIONS, S_DESKTOP, S_DISPLAYS, S_MOUSE, S_USERS, S_GENERAL, S_SERVICES, S_UPDATE, S_PRIVACY, S_COUNT };
+static const char *const sec_name[S_COUNT] = { "Network", "Appearance", "Animations", "Desktop & Dock", "Displays", "Mouse", "Users & Groups", "General", "Services", "Software Update", "Privacy" };
 static const char *const sec_glyph[S_COUNT] = { "glyph_ethernet-port", "glyph_sun", "glyph_move", "glyph_layout-panel-top", "glyph_monitor",
-                                                "glyph_mouse-pointer", "glyph_users", "glyph_info", "glyph_cpu", "glyph_refresh-ccw" };
-static const uint32_t sec_color[S_COUNT] = { 0x2F80ED, 0x1F1F24, 0xF59E0B, 0x14B8A6, 0x3B82F6, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x8E8E93 };
+                                                "glyph_mouse-pointer", "glyph_users", "glyph_info", "glyph_cpu", "glyph_refresh-ccw", "glyph_lock" };
+static const uint32_t sec_color[S_COUNT] = { 0x2F80ED, 0x1F1F24, 0xF59E0B, 0x14B8A6, 0x3B82F6, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x8E8E93, 0x3B82F6 };
 
 #define SIDE 230
+
+/* the terms of the update and package services (and of tOS itself): the texts are in the image, so they read offline */
+static const char *const legal_label[3] = { "Terms", "Privacy", "EULA" };
+static const char *const legal_full[3] = { "Terms of Service", "Privacy Policy", "End User Licence Agreement (EULA)" };
+static const char *const legal_path[3] = { "/assets/legal/tos-terms.txt", "/assets/legal/tos-privacy.txt", "/assets/legal/tos-eula.txt" };
 
 typedef struct {
     int sec;
@@ -368,6 +373,20 @@ static void draw_section(uiapp_t *a, set_t *st, gfx_surface_t *s, int x, int y, 
         if (st->msg[0]) gfx_text(s, &ui_font_small, px, gy + 24, st->msg, UI_DIM, 255);
         break;
     }
+    case S_PRIVACY: {
+        group(s, px, gy, pw, 3);
+        for (int i = 0; i < 3; i++) {
+            row_label(s, px, gy, i, legal_full[i], 0);
+            ui_button(s, px + pw - 14 - 80, gy + i * 44 + 8, 80, 28, "Read", UI_CARD2, UI_TEXT, 0);
+        }
+        gy += 3 * 44 + 18;
+        ui_text_fit(s, &ui_font_regular, px, gy, pw, "tOS needs no account and collects nothing beyond the", UI_DIM);
+        ui_text_fit(s, &ui_font_regular, px, gy + 22, pw, "technical record of update and package requests.", UI_DIM);
+        ui_text_fit(s, &ui_font_regular, px, gy + 44, pw, "You accepted these when you installed or tried tOS.", UI_DIM);
+        ui_text_fit(s, &ui_font_regular, px, gy + 76, pw, "Online: artfical.com/legal/tos", UI_DIM);
+        a->dirty = 0;
+        break;
+    }
     case S_GENERAL: {
         gfx_blit_scaled(s, gfx_image("icon48_launcher"), px + pw / 2 - 36, gy, 72, 72, 255);
         gfx_text_center(s, &ui_font_huge, px, gy + 76, pw, uihost_system_name(), UI_TEXT, 255);
@@ -473,6 +492,14 @@ static void draw_update(uiapp_t *a, set_t *st, gfx_surface_t *s, int px, int gy,
         ui_text_fit(s, &ui_font_regular, tx, by + 2, pw - 96 - 16, "Software Update works once tOS is installed, not in the live environment.", UI_DIM);
         break;
     }
+    /* the terms of the update and package services: the texts in the image (offline), and where they are online */
+    {
+        int ly = gy + ph - 34;
+        gfx_text(s, &ui_font_small, px, ly + 5, "Legal", UI_DIM, 255);
+        for (int i = 0; i < 3; i++) ui_button(s, px + 56 + i * 96, ly, 88, 24, legal_label[i], UI_CARD2, UI_TEXT, 0);
+        int uw = gfx_text_width(&ui_font_small, "artfical.com/legal");
+        if (px + 56 + 3 * 96 + uw + 8 < px + pw) gfx_text(s, &ui_font_small, px + pw - uw, ly + 5, "artfical.com/legal", UI_DIM, 255);
+    }
     /* what is new: one line per app here, the full notes in a window of their own */
     if (u->state != UPD_AVAILABLE && u->state != UPD_DOWNLOADING && u->state != UPD_READY) return;
     int top = gy + 104;
@@ -537,7 +564,7 @@ static void s_init(uiapp_t *a, const char *arg)
 {
     set_t *st = a->st;
     st->ahover = st->aprev = -1;
-    st->sec = arg && !strcmp(arg, "animations") ? S_ANIMATIONS : arg && !strcmp(arg, "network") ? S_NETWORK : arg && !strcmp(arg, "update") ? S_UPDATE : S_APPEARANCE;
+    st->sec = arg && !strcmp(arg, "animations") ? S_ANIMATIONS : arg && !strcmp(arg, "network") ? S_NETWORK : arg && !strcmp(arg, "update") ? S_UPDATE : arg && !strcmp(arg, "privacy") ? S_PRIVACY : S_APPEARANCE;
 }
 
 static void s_press(uiapp_t *a, int lx, int ly, int b)
@@ -559,6 +586,7 @@ static void s_press(uiapp_t *a, int lx, int ly, int b)
         const update_info_t *u = uihost_update_status();
         if (ui_hit(lx, ly, px + pw - 190, gy + 98, 190, 28) && (u->state == UPD_AVAILABLE || u->state == UPD_DOWNLOADING || u->state == UPD_READY))
             uihost_open("updatenotes", 0);
+        for (int i = 0; i < 3; i++) if (ui_hit(lx, ly, px + 56 + i * 96, a->h - 34, 88, 24)) uihost_open("notepad", legal_path[i]);
         if (ui_hit(lx, ly, px + pw - 150, gy + 50, 136, 28)) {
             if (u->state == UPD_AVAILABLE) uihost_update_download();
             else if (u->state == UPD_READY) uihost_update_restart();
@@ -566,6 +594,9 @@ static void s_press(uiapp_t *a, int lx, int ly, int b)
         }
         break;
     }
+    case S_PRIVACY:
+        for (int i = 0; i < 3; i++) if (ui_hit(lx, ly, px + pw - 14 - 80, gy + i * 44 + 8, 80, 28)) uihost_open("notepad", legal_path[i]);
+        break;
     case S_NETWORK:
         if (ui_hit(lx, ly, px + pw - 110, gy + 8, 96, 28)) uihost_open("netmon", 0);
         break;

@@ -1,0 +1,191 @@
+tOS (App Store, update, tpkg): Terms of Service
+===============================================
+
+Last updated: 11 December 2026
+Online: https://artfical.com/legal/tos/terms/
+
+
+1. Acceptance
+-------------
+
+In short: do not abuse the package and update infrastructure or try to break
+our keys.
+
+These terms are between you and the tOS (App Store, update, tpkg) service. By
+using it you confirm that you have read and accept these terms and the Privacy
+Policy. If you do not, do not use the service. If you use it for an
+organisation, you must be authorised to bind it. If you are under 18, you need
+a parent's or guardian's permission.
+
+
+2. Provider
+-----------
+
+Artfical DT is not a registered company but an independent software and
+security project. The controller of your personal data is the individual who
+runs it, based in Turkiye. Use privacy@artfical.com for personal data,
+security@artfical.com for vulnerabilities and help@artfical.com for everything
+else.
+
+
+3. The service
+--------------
+
+The tOS websites, App Store, tpkg package server and update server. The EULA
+also applies to the operating system itself.
+
+The service is free unless stated otherwise. Features may be changed, added or
+removed. Experimental features may contain faults.
+
+
+4. Acceptable use
+-----------------
+
+Use the service only lawfully and for its purpose. Do not stop others from
+using it.
+
+
+5. Prohibited attacks
+---------------------
+
+You agree that you will not:
+
+* Launch DoS or DDoS attacks, overload servers on purpose, flood requests or
+  run slow-connection attacks
+* Attempt XSS, SQL injection, command injection, path traversal, SSRF,
+  request smuggling or similar attacks
+* Run penetration tests, port or vulnerability scans, fuzzing or brute force
+  without written permission
+* Access or try to access other people's accounts, data or admin panels, or
+  steal sessions or tokens
+* Bypass the firewall, challenge page, rate limits or access blocks
+* Upload, host or spread malware, backdoors or miners
+* Phish, or impersonate Artfical or anyone else
+
+6. Keys and cryptography
+------------------------
+
+You also will not:
+
+* Try to obtain, derive, guess or break our tpkg package signing, update
+  signing, TLS or any other private keys, by any method including brute
+  force, side channels and quantum computers or quantum algorithms (such as
+  Shor's and Grover's)
+* Forge signatures or certificates, or craft files meant to pass signature
+  or hash checks in the official distribution
+* Collect encrypted traffic in order to decrypt it later
+
+7. Package and update infrastructure
+------------------------------------
+
+* Abuse tpkg, the App Store or the update server: strain them with bulk
+  automated downloads, use the API for other purposes or enumerate
+  directories and files
+* Try to insert, alter or delete packages, apps or updates on our official
+  servers
+* Deliver fake packages or updates to users through DNS redirection,
+  interception or other means
+* Distribute altered packages, images or stores as official Artfical
+  releases, or mislead people with the Artfical name and logo
+
+8. Security research
+--------------------
+
+We support good-faith research. Before testing our servers, write to
+security@artfical.com and get written permission. Probe a flaw only far enough
+to show it exists, do not touch other people's data, do not disrupt the
+service and do not publish details before it is fixed. Research within that
+permission and these rules is not prohibited.
+
+Studying, testing and modifying open source software on your own machine and
+your own copy needs no permission; the software's licence applies.
+
+
+9. Intellectual property
+------------------------
+
+The Artfical name, the Artf/cal logo and the site design belong to Artfical
+DT. Open source software is used under its own licences, which these terms do
+not limit. Third-party names and logos belong to their owners.
+
+
+10. Third parties
+-----------------
+
+The service may include outside links, providers or third-party software. We
+are not responsible for their content or terms.
+
+
+11. Suspension and termination
+------------------------------
+
+If these terms are broken or there is a risk to the service or its users, we
+may block access, remove content or close accounts without warning. IP
+addresses may be blocked temporarily or permanently. You may stop using the
+service at any time. Attacks may be reported to the authorities and can be
+crimes under arts. 243-245 of the Turkish Penal Code.
+
+
+12. No warranty
+---------------
+
+The service is provided as is and as available. To the extent the law allows,
+we give no express or implied warranty, including of uninterrupted or error-
+free operation, accuracy, security, merchantability or fitness for a purpose.
+
+
+13. Limitation of liability
+---------------------------
+
+To the extent the law allows, we are not liable for lost data, lost profit,
+business interruption or indirect damage, and for a free service we carry no
+liability beyond what the law does not allow to be excluded. Liability for
+intent, gross negligence, personal injury and anything else that cannot be
+limited remains.
+
+
+14. Indemnity
+-------------
+
+Claims against us and reasonable costs arising from your breach of these
+terms, your content or your infringement of others' rights are borne by you to
+the extent you are at fault.
+
+
+15. Force majeure
+-----------------
+
+We are not responsible for disruption caused by events outside our control,
+such as natural disasters, war, epidemics, official orders, power or internet
+outages, provider failures and cyber attacks.
+
+
+16. Changes
+-----------
+
+We may update these terms; the date on this page changes and significant
+changes are announced. Continuing to use the service after a change means you
+accept it.
+
+
+17. Law and disputes
+--------------------
+
+Turkish law applies. Write to help@artfical.com first so we can try to settle
+the matter within 30 days. Otherwise the courts and enforcement offices of
+Ankara have jurisdiction. Consumers keep their right to use the consumer
+bodies and courts where they live, and mandatory rules are unaffected.
+
+
+18. General
+-----------
+
+If one provision is invalid, the rest stay in force. Not using a right does
+not waive it. These terms create no partnership, agency or employment. You
+accept electronic communication.
+
+
+19. Contact
+-----------
+
+help@artfical.com, security@artfical.com, privacy@artfical.com

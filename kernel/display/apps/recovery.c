@@ -10,7 +10,7 @@
  * picture, the disk, then the installation itself. Integer arithmetic only.
  */
 
-enum { P_HOME, P_KEYBOARD, P_NETWORK, P_ACCOUNT, P_DISK, P_INSTALL };
+enum { P_HOME, P_LEGAL, P_KEYBOARD, P_NETWORK, P_ACCOUNT, P_DISK, P_INSTALL };
 enum { F_FULL, F_USER, F_PASS, F_VERIFY, F_COUNT };
 
 typedef struct {
@@ -25,6 +25,9 @@ typedef struct {
     int nd, disk;
     int installing, pct, result;
     char status[96];
+    int tab, scroll, accepted;         /* the legal page: which text, how far it is scrolled, the box ticked */
+    char *doc[3];                      /* the three texts (loaded when first shown) */
+    uint16_t line[3][400], nline[3];   /* where each line of a text starts */
 } rc_t;
 
 #define BTN_W 110
@@ -188,6 +191,85 @@ static void page_home(rc_t *r, gfx_surface_t *s, int x, int y, int w, int h)
     bottom_buttons(s, x, y, w, h, 0, "Continue", r->choice >= 0);
 }
 
+/* ------------------------------------------------------------------ the terms */
+
+/* The terms, the privacy policy and the EULA of tOS (artfical.com/legal/tos) are in the image, so they can be read offline:
+ * /assets/legal/tos-*.txt, already broken into lines of at most 78 columns. Installing or trying tOS needs them accepted. */
+static const char *const legal_name[3] = { "Terms of Service", "Privacy Policy", "EULA" };
+static const char *const legal_file[3] = { "/assets/legal/tos-terms.txt", "/assets/legal/tos-privacy.txt", "/assets/legal/tos-eula.txt" };
+#define LG_LINE_H 18
+#define LG_TOP 124
+#define LG_BOTTOM 100
+
+static void legal_load(rc_t *r, int i)
+{
+    if (r->doc[i]) return;
+    uint8_t *data = 0;
+    uint32_t len = 0;
+    char *t;
+    if (uihost_read(legal_file[i], &data, &len) == 0 && data) {
+        t = malloc(len + 1);
+        if (t) { memcpy(t, data, len); t[len] = 0; }
+        free(data);
+    } else t = 0;
+    if (!t) {
+        static const char fb[] = "The text could not be read.\nIt is at artfical.com/legal/tos/ (terms, privacy and eula).\n";
+        t = malloc(sizeof(fb));
+        if (!t) return;
+        memcpy(t, fb, sizeof(fb));
+    }
+    r->doc[i] = t;
+    int n = 0;
+    r->line[i][n++] = 0;
+    for (int k = 0; t[k] && n < 400; k++) if (t[k] == '\n' && t[k + 1]) r->line[i][n++] = (uint16_t)(k + 1);
+    r->nline[i] = (uint16_t)n;
+}
+
+static int legal_rows(uiapp_t *a) { int n = (a->h - LG_TOP - LG_BOTTOM - 16) / LG_LINE_H; return n < 1 ? 1 : n; }
+
+static void legal_clamp(uiapp_t *a, rc_t *r)
+{
+    int max = (int)r->nline[r->tab] - legal_rows(a);
+    if (r->scroll > max) r->scroll = max;
+    if (r->scroll < 0) r->scroll = 0;
+}
+
+static void page_legal(uiapp_t *a, rc_t *r, gfx_surface_t *s, int x, int y, int w, int h)
+{
+    title(s, x, y + 22, w, "Terms and Privacy", "Read them, then accept to go on. They are also at artfical.com/legal.");
+    for (int i = 0; i < 3; i++) legal_load(r, i);
+    legal_clamp(a, r);
+    for (int i = 0; i < 3; i++)
+        ui_button(s, x + 60 + i * 160, y + 84, 150, 28, legal_name[i], r->tab == i ? UI_ACCENT : UI_CARD2, r->tab == i ? 0xFFFFFF : UI_TEXT, 0);
+    int bx = x + 60, by = y + LG_TOP, bw = w - 120, bh = h - LG_TOP - LG_BOTTOM;
+    gfx_rrect(s, bx, by, bw, bh, 8, UI_FIELD, 255);
+    gfx_rrect_outline(s, bx, by, bw, bh, 8, UI_LINE, 255);
+    const char *t = r->doc[r->tab];
+    int rows = legal_rows(a), n = r->nline[r->tab];
+    if (t) for (int k = 0; k < rows && r->scroll + k < n; k++) {
+        int li = r->scroll + k, o = r->line[r->tab][li];
+        char buf[100];
+        int m = 0;
+        while (t[o + m] && t[o + m] != '\n' && m < 96) { buf[m] = t[o + m]; m++; }
+        buf[m] = 0;
+        if (m && (buf[0] == '-' || buf[0] == '=') && buf[m - 1] == buf[0] && buf[m / 2] == buf[0]) continue;   /* the rule under a heading */
+        int next = li + 1 < n ? r->line[r->tab][li + 1] : -1;
+        int head = next >= 0 && (t[next] == '-' || t[next] == '=') && t[next + 1] == t[next] && t[next + 2] == t[next];
+        gfx_text(s, head ? &ui_font_medium : &ui_font_regular, bx + 14, by + 8 + k * LG_LINE_H, buf, head ? UI_TEXT : UI_DIM, 255);
+    }
+    if (n > rows) {                                                       /* the scroll bar */
+        int th = (bh - 16) * rows / n; if (th < 24) th = 24;
+        int ty = by + 8 + (bh - 16 - th) * r->scroll / (n - rows);
+        gfx_rrect(s, bx + bw - 10, ty, 4, th, 2, UI_LINE, 255);
+    }
+    int cy = y + h - 86;
+    gfx_rrect(s, bx, cy, 22, 22, 6, r->accepted ? UI_ACCENT : UI_FIELD, 255);
+    gfx_rrect_outline(s, bx, cy, 22, 22, 6, r->accepted ? UI_ACCENT : UI_LINE, 255);
+    if (r->accepted) gfx_text(s, &ui_font_medium, bx + 4, cy + 1, "\xE2\x9C\x93", 0xFFFFFF, 255);
+    ui_text_fit(s, &ui_font_regular, bx + 34, cy + 2, bw - 34, "I have read and accept the Terms of Service, the Privacy Policy and the EULA.", UI_TEXT);
+    bottom_buttons(s, x, y, w, h, 1, "Continue", r->accepted);
+}
+
 static void page_keyboard(rc_t *r, gfx_surface_t *s, int x, int y, int w, int h)
 {
     title(s, x, y + 22, w, "Select Your Keyboard", "Choose the layout of the keyboard you are using.");
@@ -302,6 +384,7 @@ static void rc_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
     strcpy(a->title, "tOS Recovery");
     switch (r->page) {
     case P_HOME: page_home(r, s, x, y, w, h); break;
+    case P_LEGAL: page_legal(a, r, s, x, y, w, h); break;
     case P_KEYBOARD: page_keyboard(r, s, x, y, w, h); break;
     case P_NETWORK: page_network(r, s, x, y, w, h); break;
     case P_ACCOUNT: page_account(r, s, x, y, w, h); break;
@@ -358,12 +441,18 @@ static void rc_press(uiapp_t *a, int px, int py, int b)
         for (int i = 0; i < 3; i++) if (ui_hit(px, py, 60, HOME_ROW_Y(i), w - 120, 92)) r->choice = i;
         if (hit_next(a, px, py) && r->choice >= 0) {
             if (r->choice == 1) uihost_open("diskutil", 0);
-            else { r->trying = r->choice == 2; r->page = P_KEYBOARD; }
+            else { r->trying = r->choice == 2; r->page = P_LEGAL; }
         }
+        break;
+    case P_LEGAL:
+        for (int i = 0; i < 3; i++) if (ui_hit(px, py, 60 + i * 160, 84, 150, 28)) { r->tab = i; r->scroll = 0; }
+        if (ui_hit(px, py, 60, a->h - 86, w - 120, 26)) r->accepted = !r->accepted;
+        if (hit_back(a, px, py)) r->page = P_HOME;
+        if (hit_next(a, px, py) && r->accepted) r->page = P_KEYBOARD;
         break;
     case P_KEYBOARD:
         for (int i = 0; i < 2; i++) if (ui_hit(px, py, w / 2 - 250 + i * 260, 92, 240, 54)) { r->layout = i; uihost_keyboard_set(i); }
-        if (hit_back(a, px, py)) r->page = P_HOME;
+        if (hit_back(a, px, py)) r->page = P_LEGAL;
         if (hit_next(a, px, py)) { if (r->trying) uihost_try_live(); else r->page = P_NETWORK; }
         break;
     case P_NETWORK:
@@ -390,10 +479,24 @@ static void rc_press(uiapp_t *a, int px, int py, int b)
     }
 }
 
+static void rc_wheel(uiapp_t *a, int d)
+{
+    rc_t *r = a->st;
+    if (r->page != P_LEGAL) return;
+    r->scroll -= d * 3;
+    a->dirty = 1;
+}
+
 static void rc_key(uiapp_t *a, int k)
 {
     rc_t *r = a->st;
     a->dirty = 1;
+    if (r->page == P_LEGAL) {
+        if (k == UI_KEY_UP) r->scroll -= 1;
+        else if (k == UI_KEY_DOWN) r->scroll += 1;
+        else if (k == ' ') r->scroll += legal_rows(a) - 1;
+        return;
+    }
     if (r->page == P_KEYBOARD) {
         r->last_key = k >= 'A' && k <= 'Z' ? k + 32 : k;
         if (k == '\b') text_backspace(r->test);
@@ -456,7 +559,7 @@ static void rc_init(uiapp_t *a, const char *arg)
 
 const uiapp_class_t app_recovery = {
     "recovery", "tOS Recovery", "launcher", 860, 560, 0, sizeof(rc_t),
-    rc_init, rc_draw, rc_press, 0, 0, rc_key, 0, rc_tick, 0,
+    rc_init, rc_draw, rc_press, 0, 0, rc_key, rc_wheel, rc_tick, 0,
     0, 0, 0,
     0,
     0, 0,

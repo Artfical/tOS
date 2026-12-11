@@ -1,0 +1,157 @@
+tOS (App Store, update, tpkg): Privacy Policy
+=============================================
+
+Last updated: 11 December 2026
+Online: https://artfical.com/legal/tos/privacy/
+
+
+1. Scope and summary
+--------------------
+
+In short: tOS services need no account; we collect nothing beyond the
+technical records of update and package requests.
+
+This policy covers tos, apps and update.artfical.com and the App Store,
+software update and tpkg requests made by tOS.
+
+
+2. Controller
+-------------
+
+Artfical DT is not a registered company but an independent software and
+security project. The controller of your personal data is the individual who
+runs it, based in Turkiye. Use privacy@artfical.com for personal data,
+security@artfical.com for vulnerabilities and help@artfical.com for everything
+else.
+
+
+3. Data this service collects
+-----------------------------
+
+No account is needed; we do not ask for your name, email or payment details.
+If you email us, your address and message are kept to answer you.
+
+When tOS asks for an update, package list, package file, app page or
+screenshot, the server receives your IP address and the address of the file.
+The file name can show which package and version you fetched.
+
+Some package files can be downloaded over unencrypted HTTP; in that case the
+network in between can see which file you download.
+
+Sites you visit with tOS and third-party programs you install (such as
+Firefox) follow their own privacy policies.
+
+
+4. Security records kept for every request
+------------------------------------------
+
+Your requests pass through Cloudflare's network and our Defend3r firewall.
+Defend3r records:
+
+* IP address and the country code Cloudflare reports
+* Date and time, requested address, request method and response code
+* Browser or client string (User-Agent) and the Cloudflare Ray ID
+* Request rate, risk score and the decision taken (allow, challenge or
+  block)
+They are used to run the service, find faults and stop attacks, never for
+advertising or profiling.
+
+
+5. Cookies and browser storage
+------------------------------
+
+Your language choice is kept in your browser's local storage, which you can
+clear at any time.
+
+If Defend3r finds a request suspicious, shows a check and you pass it, a
+security cookie (__Host-d3r_pass) valid for 1 hour is set. Cloudflare may also
+set its own strictly necessary cookies for protection. We use no advertising
+or tracking cookies.
+
+
+6. Purposes and legal bases
+---------------------------
+
+* Providing the service you ask for: performance of a contract (KVKK art.
+  5(2)(c), GDPR art. 6(1)(b))
+* Security, abuse prevention and debugging: legitimate interest (KVKK art.
+  5(2)(f), GDPR art. 6(1)(f))
+* Legal requests: legal obligation (KVKK art. 5(2)(c), GDPR art. 6(1)(c))
+
+7. Who data is shared with
+--------------------------
+
+We do not sell or rent your data or share it for advertising.
+
+* Cloudflare, Inc. (USA): content delivery, DDoS protection and TLS
+We may disclose information to authorities when the law requires it.
+
+
+8. International transfers
+--------------------------
+
+Cloudflare and the providers named above may process data outside Turkiye and
+the European Economic Area. Such transfers fall under KVKK art. 9 and Chapter
+V of the GDPR; the providers apply their own contractual safeguards.
+
+
+9. Retention
+------------
+
+* Normal request records: 7 days
+* Records of suspicious or blocked requests: 90 days
+* Block records: 90 days after the block expires (first block 1 hour, up to
+  7 days for repeats); permanent blocks until lifted
+* Email: at most 12 months after the matter is closed; data protection
+  requests 2 years
+
+10. Security
+------------
+
+Public connections are encrypted with TLS, access is limited to the person
+running the service and a firewall is in place. No method is perfectly secure.
+If a breach affects personal data, we make the notifications the law requires.
+
+
+11. Your rights
+---------------
+
+Under KVKK art. 11 and GDPR arts. 15-22 you may:
+
+* Learn whether your data is processed, why and who receives it
+* Ask for a copy and have mistakes corrected
+* Ask for deletion or restriction of processing
+* Object to processing based on legitimate interest
+* Contest an automated decision against you and claim compensation for
+  damage
+
+12. Requests and complaints
+---------------------------
+
+Write to privacy@artfical.com with your request and, if it concerns a record
+or block, your IP address and the date. We answer free of charge within 30
+days. If you are not satisfied, you may complain to the Turkish Personal Data
+Protection Authority or your local supervisory authority.
+
+
+13. Children
+------------
+
+People under 18 should use account features only with a parent's or guardian's
+permission. If you think a child has given us personal data without it, write
+to us and we will delete it.
+
+
+14. Automated evaluation
+------------------------
+
+Defend3r judges attacks automatically with rules and an anomaly model; a
+request may be challenged or blocked. You can appeal with the reference on the
+block page, and a person reviews it.
+
+
+15. Changes
+-----------
+
+When this text changes, the date on this page is updated. We also announce
+significant changes on the site.

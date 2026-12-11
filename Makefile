@@ -376,7 +376,8 @@ PROGRAMS = assets/boot/bootvideo.bin programs/tosgui_demo.py programs/hello.t pr
 	programs/filetest.t programs/gfxtest.t programs/termtest.t programs/nettest.t programs/cryptotest.t assets/doom1.wad \
 	assets/wolf3d/audiohed.wl1 assets/wolf3d/audiot.wl1 assets/wolf3d/gamemaps.wl1 \
 	assets/wolf3d/maphead.wl1 assets/wolf3d/vgadict.wl1 assets/wolf3d/vgagraph.wl1 \
-	assets/wolf3d/vgahead.wl1 assets/wolf3d/vswap.wl1
+	assets/wolf3d/vgahead.wl1 assets/wolf3d/vswap.wl1 \
+	assets/legal/tos-terms.txt assets/legal/tos-privacy.txt assets/legal/tos-eula.txt
 
 ifeq ($(ELF32_SELFTEST),1)
 PROGRAMS += programs/elf32_hello.elf

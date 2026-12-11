@@ -1,0 +1,165 @@
+tOS (App Store, update, tpkg): End User Licence Agreement (EULA)
+================================================================
+
+Last updated: 11 December 2026
+Online: https://artfical.com/legal/tos/eula/
+
+
+1. Agreement
+------------
+
+In short: tOS is free software you may study, modify and share. Attacking our
+servers, keys or users is forbidden.
+
+This agreement applies between you and Artfical DT when you download, install
+or use tOS and use its official App Store, tpkg and update services. If you do
+not accept it, do not use the official services.
+
+
+2. Licence and the AGPL
+-----------------------
+
+tOS is licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
+Your rights to run, study, modify and share it come from that licence. Nothing
+here limits them; where there is a conflict, the AGPL applies. The
+prohibitions below concern our servers, keys and official distribution and
+other people's systems.
+
+
+3. Modified versions
+--------------------
+
+You may distribute your modified version under the AGPL: provide the source,
+mark your changes and keep licence notices. Say clearly that it is not an
+official release and use your own package server and signing keys.
+
+
+4. Third-party software
+-----------------------
+
+Components inside tOS are under their own licences (THIRD_PARTY_NOTICES and
+tfire:licenses). Firefox, GCC, Python, Node.js, Git, Vim, Wine and others
+installed from the App Store or tpkg come under their owners' licences. Those
+projects do not endorse us.
+
+
+5. tpkg, App Store and update services
+--------------------------------------
+
+The services are only for getting packages, apps and updates. You agree that
+you will not:
+
+* Abuse tpkg, the App Store or the update server: strain them with bulk
+  automated downloads, use the API for other purposes or enumerate
+  directories and files
+* Try to insert, alter or delete packages, apps or updates on our official
+  servers
+* Deliver fake packages or updates to users through DNS redirection,
+  interception or other means
+* Distribute altered packages, images or stores as official Artfical
+  releases, or mislead people with the Artfical name and logo
+
+6. Prohibited attacks
+---------------------
+
+Against our services or other people's systems, with tOS or any other tool,
+you agree that you will not:
+
+* Launch DoS or DDoS attacks, overload servers on purpose, flood requests or
+  run slow-connection attacks
+* Attempt XSS, SQL injection, command injection, path traversal, SSRF,
+  request smuggling or similar attacks
+* Run penetration tests, port or vulnerability scans, fuzzing or brute force
+  without written permission
+* Access or try to access other people's accounts, data or admin panels, or
+  steal sessions or tokens
+* Bypass the firewall, challenge page, rate limits or access blocks
+* Upload, host or spread malware, backdoors or miners
+* Phish, or impersonate Artfical or anyone else
+
+7. Keys, signatures and quantum methods
+---------------------------------------
+
+* Try to obtain, derive, guess or break our tpkg package signing, update
+  signing, TLS or any other private keys, by any method including brute
+  force, side channels and quantum computers or quantum algorithms (such as
+  Shor's and Grover's)
+* Forge signatures or certificates, or craft files meant to pass signature
+  or hash checks in the official distribution
+* Collect encrypted traffic in order to decrypt it later
+Cryptography research on keys you generated yourself is not covered by this
+prohibition.
+
+
+8. Security research
+--------------------
+
+We support good-faith research. Before testing our servers, write to
+security@artfical.com and get written permission. Probe a flaw only far enough
+to show it exists, do not touch other people's data, do not disrupt the
+service and do not publish details before it is fixed. Research within that
+permission and these rules is not prohibited.
+
+Studying, testing and modifying open source software on your own machine and
+your own copy needs no permission; the software's licence applies.
+
+
+9. Updates
+----------
+
+Software updates bring security fixes and features; installing them is your
+choice. Old builds may not be supported. Back up before updating.
+
+
+10. Data loss and hardware
+--------------------------
+
+tOS is an experimental, independently developed operating system. The
+installer and Disk Utility can erase everything on the disk you choose.
+Drivers may not work on all hardware. Do not use it for critical, medical,
+industrial or life-safety work.
+
+
+11. Privacy
+-----------
+
+Data processed for update and package requests is described in the tOS Privacy
+Policy.
+
+
+12. Export and compliance
+-------------------------
+
+Use and distribute tOS and the cryptographic software in it in line with the
+export, sanctions and cyber security laws that apply to you.
+
+
+13. No warranty
+---------------
+
+As in sections 15 and 16 of the AGPL-3.0, to the extent the law allows tOS is
+provided as is without any warranty; the whole risk of quality and performance
+is yours.
+
+
+14. Limitation of liability
+---------------------------
+
+To the extent the law allows, we are not liable for lost data, hardware
+damage, lost profit or indirect damage. Liability for intent, gross negligence
+and anything that cannot be limited remains.
+
+
+15. Breach and termination
+--------------------------
+
+If you break this agreement, your access to the official services may be
+blocked and the breach reported to the authorities. Your AGPL rights end only
+under the AGPL's own rules.
+
+
+16. Law and contact
+-------------------
+
+Turkish law applies and the courts and enforcement offices of Ankara have
+jurisdiction; consumer rights are unaffected. Contact: help@artfical.com.

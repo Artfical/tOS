@@ -1,4 +1,12 @@
-# Three fingers: swipe between Spaces, swipe up for Mission Control
+# Control Center, screenshots, and the terms you accept before installing
 
 ## desktop | New
-- On a Synaptics touchpad, three-finger swipes work like on macOS: swipe left or right to switch Space, swipe up to open Mission Control. The pointer stays put while three fingers are down. (Needs a multifinger touchpad, and a moment of real hardware to be sure: QEMU has no touchpad to test it with.)
+- **Control Center**: the top bar's speaker is now a glass panel with Network, Dark Mode, Do Not Disturb, UI Sounds, a volume slider, Screenshot and Settings.
+- **Screenshots**: Ctrl+Shift+3 saves the whole screen, Ctrl+Shift+4 lets you drag over an area, as a PNG in ~/Desktop with a notification.
+- **Terms and privacy**: before Install tOS or Try tOS, Recovery shows the Terms of Service, Privacy Policy and EULA of tOS (in the image: they read offline) and asks you to accept them. The same texts are in Settings, in the new Privacy pane and in a Legal row under Software Update, and on update.artfical.com.
+
+## appstore | New
+- nano, htop, tmux, ripgrep, jq, SQLite, OpenSSH, Wget, curl, strace and GDB are in the App Store.
+
+## desktop | Developers
+- `tools/gen_legal.py` makes the English texts in `assets/legal/` from the pages of artfical.com/legal/tos.

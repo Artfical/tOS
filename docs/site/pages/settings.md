@@ -99,6 +99,10 @@ Packages are updated separately, with `sudo tpkg upgrade`: see [Packages](/tos/p
 
 ![A short video of Settings](video:settings.mp4)
 
+## Privacy
+
+Terms of Service, Privacy Policy and the End User Licence Agreement (EULA), each with a **Read** button that opens the text (it is in the image, so it reads offline). tOS needs no account and collects nothing beyond the technical record of update and package requests. The Software Update pane has the same three links in a Legal row at its foot, and the texts are online at [artfical.com/legal](https://artfical.com/legal).
+
 ## Animations
 
 **Settings > Animations** has an option for each kind of motion: **Page change**, **Selection**, **Card press** and **Get button**. The options are side by side; point at one and a preview fades in and plays. Click one to choose it for the whole desktop. **Reduce motion** stops things moving: they change with a quick fade instead.
