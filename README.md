@@ -11,6 +11,25 @@ A 64-bit hobby operating system, written from scratch. It boots to a desktop, ha
 </tr>
 </table>
 
+## A look around
+
+Recorded in tOS itself.
+
+<table>
+<tr>
+<td><img src="docs/readme/desktop.gif" width="420"><br>The Dock and the Launchpad</td>
+<td><img src="docs/readme/appstore.gif" width="420"><br>The App Store</td>
+</tr>
+<tr>
+<td><img src="docs/readme/files-quicklook.gif" width="420"><br>Files, with Quick Look on the space bar</td>
+<td><img src="docs/readme/settings.gif" width="420"><br>Settings: appearance, updates and privacy</td>
+</tr>
+<tr>
+<td><img src="docs/readme/paint.gif" width="420"><br>Paint</td>
+<td><img src="docs/readme/doom.gif" width="420"><br>DOOM</td>
+</tr>
+</table>
+
 ## What it does
 
 - **Runs Linux programs.** 64-bit and 32-bit ELF programs, static or linked against glibc: Node.js, Python 3.9 to 3.14, Git, OpenSSH, vim, tmux, gcc, make, cmake, Perl, Go, Rust, bash and more. Windowed programs run on an X server (`xorg`), with Tk, tkinter, SDL 2 and Qt 6 (`tcltk`, `sdl2`, `qt6-base`); Windows programs and .msi installers run with Wine (`wine`).
