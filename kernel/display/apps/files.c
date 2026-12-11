@@ -17,6 +17,9 @@
 #define TILE_H 100
 #define ROW_H 24
 
+#define QL_LINES 20
+#define QL_BYTES 2400
+
 typedef struct {
     char dir[160];
     char hist[10][160];
@@ -39,6 +42,13 @@ typedef struct {
     int press_item, press_x, press_y, press_mods, dragged;
     int drop_hi;                /* where files dragged over would go: a folder's shown index, -2 this folder, -3 - i place i */
     unsigned gen;
+    /* Quick Look (the space bar): 0 closed; 1 a picture, 2 the start of a text, 3 only the details */
+    int ql, ql_dir, ql_w, ql_h, ql_nline;
+    char ql_name[64];
+    uint32_t ql_size;
+    uint8_t *ql_rgba;
+    char *ql_text;
+    uint16_t ql_line[QL_LINES];
 } files_t;
 
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -127,8 +137,53 @@ static char *picked_paths(files_t *f)
     return out;
 }
 
+static void ql_free(files_t *f)
+{
+    free(f->ql_rgba); free(f->ql_text);
+    f->ql_rgba = 0; f->ql_text = 0; f->ql = 0; f->ql_nline = 0;
+}
+
+/* looks at the selected item: a picture is decoded to fit, a small text file gives its first lines, anything else its details */
+static void ql_show(files_t *f)
+{
+    ql_free(f);
+    uihost_entry_t *e = f->sel >= 0 && f->sel < f->n ? &f->all[f->shown[f->sel]] : 0;
+    if (!e) return;
+    strncpy(f->ql_name, e->name, sizeof(f->ql_name) - 1);
+    f->ql_size = e->size; f->ql_dir = e->is_dir;
+    f->ql = 3;
+    if (e->is_dir) return;
+    char p[224];
+    ui_path_join(p, f->dir, e->name);
+    const char *k = ui_file_kind(e->name, 0);
+    uint8_t *data = 0;
+    uint32_t len = 0;
+    if (!strcmp(k, "image")) {
+        if (e->size > 3u * 1024 * 1024 || uihost_read(p, &data, &len) != 0 || !data) return;
+        if (uihost_image_decode(data, len, 560, 340, &f->ql_rgba, &f->ql_w, &f->ql_h) == 0) f->ql = 1;
+        free(data);
+        return;
+    }
+    if (!strcmp(k, "pdf") || !strcmp(k, "audio") || !strcmp(k, "app") || !strcmp(k, "windows")) return;
+    if (e->size == 0 || e->size > 262144 || uihost_read(p, &data, &len) != 0 || !data) return;
+    uint32_t n = len < QL_BYTES ? len : QL_BYTES;
+    for (uint32_t i = 0; i < n; i++)
+        if (data[i] < 9 || (data[i] > 13 && data[i] < 32 && data[i] != 27) || data[i] == 127) { free(data); return; }     /* binary */
+    f->ql_text = malloc(n + 1);
+    if (f->ql_text) {
+        for (uint32_t i = 0; i < n; i++) f->ql_text[i] = (data[i] == '\t' || data[i] == '\r' || data[i] == 27) ? ' ' : (char)data[i];
+        f->ql_text[n] = 0;
+        f->ql_line[f->ql_nline++] = 0;
+        for (uint32_t i = 0; i < n && f->ql_nline < QL_LINES; i++)
+            if (f->ql_text[i] == '\n') { f->ql_text[i] = 0; f->ql_line[f->ql_nline++] = (uint16_t)(i + 1); }
+        f->ql = 2;
+    }
+    free(data);
+}
+
 static void go(files_t *f, const char *dir)
 {
+    ql_free(f);
     if (f->pos < f->nhist - 1) f->nhist = f->pos + 1;
     if (f->nhist == 10) { for (int i = 1; i < 10; i++) strcpy(f->hist[i - 1], f->hist[i]); f->nhist--; }
     strncpy(f->hist[f->nhist], dir, 159);
@@ -230,6 +285,43 @@ static void tile_pos(uiapp_t *a, int i, int *tx, int *ty)
     int cols = cols_of(a);
     *tx = SIDE_W + 10 + (i % cols) * TILE_W;
     *ty = BAR_H + 12 + (i / cols) * TILE_H;
+}
+
+/* Quick Look: the panel over the window */
+static void ql_draw(uiapp_t *a, files_t *f, gfx_surface_t *s, int x, int y, int w, int h)
+{
+    gfx_fill_alpha(s, x, y, w, h, 0x000000, 100);
+    int pw = w - 80 > 640 ? 640 : w - 80, ph = h - 60 > 440 ? 440 : h - 60;
+    if (pw < 200 || ph < 160) return;
+    int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
+    gfx_rrect(s, px, py, pw, ph, 14, UI_CARD, 255);
+    char meta[48] = "";
+    if (f->ql_dir) strcpy(meta, "Folder"); else ui_size(meta, f->ql_size);
+    ui_text_fit(s, &ui_font_medium, px + 20, py + 14, pw - 40, f->ql_name, UI_TEXT);
+    gfx_text(s, &ui_font_small, px + 20, py + 36, meta, UI_DIM, 255);
+    gfx_hline(s, px + 20, py + 60, pw - 40, UI_LINE, 255);
+    int bx = px + 20, by = py + 72, bw = pw - 40, bh = ph - 72 - 36;
+    if (f->ql == 1 && f->ql_rgba) {
+        int iw = f->ql_w, ih = f->ql_h;
+        if (iw > bw) { ih = ih * bw / iw; iw = bw; }
+        if (ih > bh) { iw = iw * bh / ih; ih = bh; }
+        if (iw < 1) iw = 1;
+        if (ih < 1) ih = 1;
+        gfx_image_t im = { f->ql_w, f->ql_h, f->ql_rgba };
+        gfx_blit_scaled(s, &im, bx + (bw - iw) / 2, by + (bh - ih) / 2, iw, ih, 255);
+    } else if (f->ql == 2 && f->ql_text) {
+        int rows = bh / 18;
+        for (int i = 0; i < f->ql_nline && i < rows; i++)
+            ui_text_fit(s, &ui_font_small, bx, by + i * 18, bw, f->ql_text + f->ql_line[i], UI_TEXT);
+    } else {
+        uihost_entry_t e;
+        strcpy(e.name, f->ql_name); e.size = f->ql_size; e.is_dir = f->ql_dir;
+        const gfx_image_t *ic = doc_icon(&e, 1);
+        if (ic) gfx_blit(s, ic, px + pw / 2 - ic->w / 2, by + 10, 255);
+        gfx_text_center(s, &ui_font_regular, px, by + 130, pw, kind_name(&e), UI_DIM, 255);
+    }
+    gfx_text_center(s, &ui_font_small, px, py + ph - 26, pw, "Space or Esc to close", UI_DIM, 255);
+    (void)a;
 }
 
 static void f_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
@@ -376,6 +468,7 @@ static void f_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
     if (f->msg[0]) strcpy(st, f->msg);
     else { ui_num(st, f->n); strcat(st, f->n == 1 ? " item" : " items"); }
     gfx_text(s, &ui_font_small, bx + bw - 12 - gfx_text_width(&ui_font_small, st), py + 7, st, UI_DIM, 255);
+    if (f->ql) ql_draw(a, f, s, x, y, w, h);
 }
 
 static void do_new_folder(files_t *f)
@@ -495,6 +588,7 @@ static void f_press(uiapp_t *a, int px, int py, int b)
     (void)b;
     files_t *f = a->st;
     a->dirty = 1;
+    if (f->ql) { ql_free(f); return; }
     if (f->renaming) finish_rename(f);
     if (px < SIDE_W) {
         for (int i = 0; i < NPLACES; i++)
@@ -684,6 +778,8 @@ static void f_key(uiapp_t *a, int k)
         filter(f);
         return;
     }
+    if (k == ' ') { if (f->ql) ql_free(f); else ql_show(f); return; }
+    if (f->ql && k == UI_KEY_ESC) { ql_free(f); return; }
     int cols = f->list_view ? 1 : cols_of(a);
     if (k == UI_KEY_RIGHT || k == UI_KEY_LEFT || k == UI_KEY_UP || k == UI_KEY_DOWN) {
         int was = f->sel;
@@ -692,13 +788,11 @@ static void f_key(uiapp_t *a, int k)
         else if (k == UI_KEY_DOWN) f->sel = f->sel < 0 ? 0 : (f->sel + cols < f->n ? f->sel + cols : f->sel);
         else if (k == UI_KEY_UP && f->sel - cols >= 0) f->sel -= cols;
         if (f->sel != was || npicked(f) > 1) { memset(f->picked, 0, sizeof(f->picked)); if (f->sel >= 0 && f->sel < f->n) f->picked[f->sel] = 1; f->anchor = f->sel; }
+        if (f->ql) ql_show(f);
         return;
     }
-    if (k == UI_KEY_RIGHT && !f->list_view && f->sel + 1 < f->n) f->sel++;
-    else if (k == UI_KEY_LEFT && !f->list_view && f->sel > 0) f->sel--;
-    else if (k == UI_KEY_DOWN) f->sel = f->sel < 0 ? 0 : (f->sel + cols < f->n ? f->sel + cols : f->sel);
-    else if (k == UI_KEY_UP && f->sel - cols >= 0) f->sel -= cols;
-    else if (k == '\n' && sel_entry(f)) { f->renaming = 1; strcpy(f->rename, sel_entry(f)->name); }
+    if (f->ql) return;                              /* only the arrows and Space do anything while it is open */
+    if (k == '\n' && sel_entry(f)) { f->renaming = 1; strcpy(f->rename, sel_entry(f)->name); }
     else if (k == 'o' && sel_entry(f)) open_entry(f, sel_entry(f));
     else if (k == '\b') { char p[160]; parent(f->dir, p); go(f, p); }
     else if (k == UI_KEY_DEL) do_delete(f);
@@ -747,9 +841,11 @@ static int f_tick(uiapp_t *a)
     return 1;
 }
 
+static void f_close(uiapp_t *a) { ql_free(a->st); }
+
 const uiapp_class_t app_files = {
     "files", "Files", "files", 820, 480, 1, sizeof(files_t),
-    f_init, f_draw, f_press, f_drag, f_release, f_key, f_wheel, f_tick, 0,
+    f_init, f_draw, f_press, f_drag, f_release, f_key, f_wheel, f_tick, f_close,
     0, 0, 0,
     0,
     f_drop, 0,
