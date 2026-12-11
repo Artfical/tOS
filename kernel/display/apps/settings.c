@@ -382,7 +382,18 @@ static void draw_section(uiapp_t *a, set_t *st, gfx_surface_t *s, int x, int y, 
         gy += 3 * 44 + 18;
         ui_text_fit(s, &ui_font_regular, px, gy, pw, "tOS needs no account and collects nothing beyond the", UI_DIM);
         ui_text_fit(s, &ui_font_regular, px, gy + 22, pw, "technical record of update and package requests.", UI_DIM);
-        ui_text_fit(s, &ui_font_regular, px, gy + 44, pw, "You accepted these when you installed or tried tOS.", UI_DIM);
+        {
+            uint8_t *rec = 0; uint32_t rl = 0;
+            char line[80] = "Live environment: it is asked again each time.";
+            if (uihost_read("/etc/tos-terms-accepted", &rec, &rl) == 0 && rec) {
+                strcpy(line, "You accepted these when you installed tOS: ");
+                int o = (int)strlen(line);
+                for (uint32_t i = 0; i < rl && rec[i] != '\n' && o < 78; i++) line[o++] = (char)rec[i];
+                line[o] = 0;
+                free(rec);
+            }
+            ui_text_fit(s, &ui_font_regular, px, gy + 44, pw, line, UI_DIM);
+        }
         ui_text_fit(s, &ui_font_regular, px, gy + 76, pw, "Online: artfical.com/legal/tos", UI_DIM);
         a->dirty = 0;
         break;

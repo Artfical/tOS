@@ -11,6 +11,8 @@
 #include "auth.h"
 #include "fsbridge.h"
 #include "klog.h"
+#include "cmos.h"
+#include "build.h"
 
 static void strncat_safe(char *dst, const char *src, size_t cap)
 {
@@ -408,6 +410,14 @@ int installer_finish(ata_device_t *disk, const char *host, const char *user, con
     if (auth_add_user(user, password, full[0] ? full : user, 1, &uid) != 0) { say(progress, 86, "The account could not be created."); return -1; }
     auth_save();
     write_file("/etc/keyboard", keyboard);
+    {                                                  /* the terms were accepted on the way here (Recovery asks before Install): when, and with which build */
+        cmos_time_t t;
+        cmos_get_time(&t);
+        int year = t.year < 100 ? 2000 + t.year : t.year;
+        char rec[64];
+        snprintf(rec, sizeof(rec), "%04d-%02d-%02d, build %u\n", year, t.month, t.day, (unsigned)tos_build);
+        write_file("/etc/tos-terms-accepted", rec);
+    }
     auth_user_t u;
     if (auth_lookup(user, &u) == 0) {
         char path[96], n[4] = { (char)('0' + picture / 10), (char)('0' + picture % 10), '\n', 0 };
