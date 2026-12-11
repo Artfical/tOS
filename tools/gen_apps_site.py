@@ -30,11 +30,27 @@ GLYPH = {  # icon key -> (lucide glyph, top colour, bottom colour), as in tools/
     'nodejs': ('hexagon', (130, 200, 90), (50, 130, 60)),
     'git': ('layers', (255, 130, 90), (210, 60, 40)),
     'vim': ('pencil', (110, 190, 100), (30, 120, 60)),
-}
+    'nano': ('file-text', (120, 200, 170), (30, 120, 100)), 'htop': ('activity', (120, 220, 120), (30, 130, 60)),
+    'tmux': ('square-terminal', (110, 120, 140), (40, 46, 66)), 'ripgrep': ('search', (255, 170, 110), (200, 80, 40)),
+    'jq': ('list', (150, 160, 230), (60, 70, 160)), 'sqlite': ('database', (110, 190, 240), (30, 90, 170)),
+    'ssh': ('lock', (110, 120, 130), (40, 46, 56)), 'wget': ('download', (180, 190, 205), (90, 100, 120)),
+    'curl': ('globe', (90, 200, 200), (20, 110, 130)), 'strace': ('zap', (250, 200, 90), (200, 120, 20)),
+    'gdb': ('cpu', (240, 120, 120), (150, 30, 50)), }
 META = {   # who makes what, and the colours of an app's featured card: as in tOS's App Store (kernel/display/apps/appstore.c)
     'firefox': ('Mozilla', '#FF8A3D', '#6C2BD9'), 'wine': ('WineHQ', '#C2506B', '#4E1330'), 'gcc': ('GNU Project', '#6C8BD0', '#1B2F66'),
     'python3.13': ('Python Software Foundation', '#4C9BE8', '#1B3F8F'), 'node24': ('OpenJS Foundation', '#7BC36B', '#1F5B2E'),
     'git': ('Git Project', '#F39B6B', '#A32F23'), 'vim': ('Vim contributors', '#5FB760', '#16573A'),
+    'nano': ('GNU Project', '#78C8AA', '#1E7864'),
+    'htop': ('htop team', '#78DC78', '#1E823C'),
+    'tmux': ('tmux contributors', '#6E788C', '#282E42'),
+    'ripgrep': ('Andrew Gallant', '#FFAA6E', '#C85028'),
+    'jq': ('jq contributors', '#96A0E6', '#3C46A0'),
+    'sqlite': ('SQLite', '#6EBEF0', '#1E5AAA'),
+    'openssh': ('OpenBSD Project', '#6E7882', '#282E38'),
+    'wget': ('GNU Project', '#B4BECD', '#5A6478'),
+    'curl': ('Daniel Stenberg', '#5AC8C8', '#146E82'),
+    'strace': ('strace contributors', '#FAC85A', '#C87814'),
+    'gdb': ('GNU Project', '#F07878', '#961E32'),
 }
 NAV = [('Discover', 'star', '/'), ('Create', 'pen-tool', '/create/'), ('Work', 'plane', '/work/'), ('Play', 'rocket', '/play/'),
        ('Develop', 'square-terminal', '/develop/'), ('Categories', 'layout-grid', '/categories/')]

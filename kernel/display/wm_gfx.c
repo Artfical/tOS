@@ -10,6 +10,7 @@
 #include "cmos.h"
 #include "net.h"
 #include "sound.h"
+#include "audio.h"
 #include "fsbridge.h"
 #include "debugmon.h"
 #include "io.h"
@@ -101,6 +102,8 @@ static int cur_space, nspaces = 1;    /* the Space being shown, and how many the
 static int auto_dark;                 /* dark from 19:00 to 07:00 */
 static int space_wall[MAX_SPACES] = { -1, -1, -1, -1 };   /* a wallpaper (0 to 2) of a Space of its own, or -1: the common one */
 static void draw_overlays(void);
+static int cc_is_open(void);
+static void cc_toggle(void);
 static void space_switch(int to);
 static void fix_focus(void);
 static int hover_dock = -1, hover_launch = -1, hover_menu = -1, hover_lights;
@@ -964,7 +967,12 @@ static void draw_topbar(void)
         eject_x = rx;
         rx -= 28;
     }
-    gfx_blit_tinted(&bs, gfx_image("glyph_volume-2"), rx, 6, ui_theme.bar_text, sound_get_enabled() ? 230 : 110);
+    if (cc_is_open()) gfx_rrect(&bs, rx - 4, 3, 28, TOPBAR_H - 6, 6, ui_theme.dark ? 0xFFFFFF : 0x000000, 30);
+    {                                                                  /* the Control Center: two switches, one over the other */
+        uint32_t ic = ui_theme.bar_text;
+        gfx_rrect_outline(&bs, rx + 3, 7, 17, 8, 4, ic, 230);  gfx_circle(&bs, rx + 15, 11, 2, ic, 255);
+        gfx_rrect_outline(&bs, rx + 3, 16, 17, 8, 4, ic, 230); gfx_circle(&bs, rx + 8, 20, 2, ic, 255);
+    }
     vol_icon_x = rx;
     rx -= 28;
     gfx_blit_tinted(&bs, gfx_image("glyph_ethernet-port"), rx, 6, ui_theme.bar_text, net_ip ? 230 : 90);
@@ -3253,6 +3261,232 @@ static void snap_apply(window_t *w, int z)
     dirty = 1;
 }
 
+
+/* ------------------------------------------------------------------ screenshots */
+
+/* Ctrl+Shift+3: all of the screen; Ctrl+Shift+4: drag over the part you want (Esc leaves). The picture goes to ~/Desktop as "Screenshot <date> at <time>.png". */
+static struct { int active, drag, x0, y0, x1, y1; uint32_t *snap; } shot;
+static uint32_t shot_at_ms;                /* a screenshot of all, to be taken then (the Control Center has closed by then) */
+
+static void shot_two(char *o, int v) { o[0] = (char)('0' + v / 10 % 10); o[1] = (char)('0' + v % 10); }
+
+static void shot_save(const uint32_t *px, int sx, int sy, int w, int h)
+{
+    if (w < 1 || h < 1) return;
+    uint8_t *rgba = malloc((size_t)w * h * 4);
+    if (!rgba) { notify_post("Screenshot", 0, "Screenshot failed", "There is no room for it.", 0, 0); return; }
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            uint32_t c = px[(size_t)(sy + j) * SW + sx + i];
+            uint8_t *o = rgba + ((size_t)j * w + i) * 4;
+            o[0] = (uint8_t)(c >> 16); o[1] = (uint8_t)(c >> 8); o[2] = (uint8_t)c; o[3] = 255;
+        }
+    cmos_time_t t;
+    cmos_get_time(&t);
+    int year = t.year < 100 ? 2000 + t.year : t.year;
+    char name[48] = "Screenshot ";
+    int n = 11;
+    name[n++] = (char)('0' + year / 1000 % 10); name[n++] = (char)('0' + year / 100 % 10); shot_two(name + n, year % 100); n += 2;
+    name[n++] = '-'; shot_two(name + n, t.month); n += 2; name[n++] = '-'; shot_two(name + n, t.day); n += 2;
+    strcpy(name + n, " at "); n += 4;
+    shot_two(name + n, t.hour); n += 2; name[n++] = '.'; shot_two(name + n, t.minute); n += 2; name[n++] = '.'; shot_two(name + n, t.second); n += 2;
+    strcpy(name + n, ".png");
+    char dir[224], path[320];
+    desk_dir(dir);
+    ui_path_join(path, dir, name);
+    int ok = img_save_png(path, rgba, (uint32_t)w, (uint32_t)h) == 0;
+    free(rgba);
+    sound_click();
+    notify_post("Screenshot", 0, ok ? "Screenshot saved" : "Screenshot failed", ok ? name : "There is no room for it.", 0, 0);
+    uihost_files_touch();
+}
+
+static void shot_stop(void)
+{
+    free(shot.snap);
+    memset(&shot, 0, sizeof(shot));
+    dirty = 1;
+}
+
+static void shot_area_begin(void)
+{
+    shot_stop();
+    shot.snap = malloc((size_t)SW * SH * 4);
+    if (!shot.snap) return;
+    memcpy(shot.snap, back, (size_t)SW * SH * 4);
+    shot.active = 1;
+    dirty = 1;
+}
+
+/* called every tick while an area is being picked: the pointer decides */
+static void shot_area_step(int pressed, int released)
+{
+    if (pressed) { shot.drag = 1; shot.x0 = shot.x1 = mx; shot.y0 = shot.y1 = my; }
+    if (shot.drag) { shot.x1 = mx; shot.y1 = my; }
+    if (released && shot.drag) {
+        int x0 = shot.x0 < shot.x1 ? shot.x0 : shot.x1, x1 = shot.x0 < shot.x1 ? shot.x1 : shot.x0;
+        int y0 = shot.y0 < shot.y1 ? shot.y0 : shot.y1, y1 = shot.y0 < shot.y1 ? shot.y1 : shot.y0;
+        uint32_t *snap = shot.snap;
+        shot.snap = 0;
+        if (x1 - x0 >= 4 && y1 - y0 >= 4) shot_save(snap, x0, y0, x1 - x0, y1 - y0);
+        free(snap);
+        shot_stop();
+    }
+    dirty = 1;
+}
+
+static void draw_shot_area(void)
+{
+    if (!shot.active || !shot.snap) return;
+    gfx_fill_alpha(&bs, 0, 0, SW, SH, 0x000000, 90);
+    if (!shot.drag) return;
+    int x0 = shot.x0 < shot.x1 ? shot.x0 : shot.x1, x1 = shot.x0 < shot.x1 ? shot.x1 : shot.x0;
+    int y0 = shot.y0 < shot.y1 ? shot.y0 : shot.y1, y1 = shot.y0 < shot.y1 ? shot.y1 : shot.y0;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > SW) x1 = SW;
+    if (y1 > SH) y1 = SH;
+    for (int y = y0; y < y1; y++) memcpy(back + (size_t)y * SW + x0, shot.snap + (size_t)y * SW + x0, (size_t)(x1 - x0) * 4);
+    gfx_rrect_outline(&bs, x0, y0, x1 - x0, y1 - y0, 0, 0xFFFFFF, 220);
+    char lab[24];
+    int o = 0;
+    ui_num(lab, x1 - x0); o = (int)strlen(lab); lab[o++] = ' '; lab[o++] = 'x'; lab[o++] = ' '; ui_num(lab + o, y1 - y0);
+    int tw = gfx_text_width(&ui_font_small, lab);
+    glass_panel(x0, y0 - 28 < 0 ? y0 + 6 : y0 - 28, tw + 20, 22, 11, 1024);
+    gfx_text(&bs, &ui_font_small, x0 + 10, (y0 - 28 < 0 ? y0 + 6 : y0 - 28) + 3, lab, P_TEXT, 255);
+}
+
+/* ------------------------------------------------------------------ the Control Center */
+
+/* A panel of Clear glass under the top bar: the network, dark mode, Do Not Disturb, the interface sounds, the volume, a screenshot and Settings. */
+#define CC_W 320
+#define CC_H 292
+static struct { int open, closing, drag; uint32_t t0; } cc;
+static int cc_volume = 80;
+
+static int cc_is_open(void) { return cc.open; }
+static int cc_x(void) { return SW - CC_W - 10; }
+
+static void cc_toggle(void)
+{
+    if (cc.open && !cc.closing) { cc.closing = 1; cc.t0 = debugmon_uptime_ms(); }
+    else if (!cc.open) { cc.open = 1; cc.closing = 0; cc.drag = 0; cc.t0 = debugmon_uptime_ms(); menu_which = 0; }
+    dirty = 1;
+}
+
+static int cc_p(void)                                   /* how far it has come in: 0..1024 (in 200 ms, out in 120) */
+{
+    uint32_t el = debugmon_uptime_ms() - cc.t0;
+    if (ds_prefs.reduce_motion) return cc.closing ? 0 : 1024;
+    if (cc.closing) { if (el >= 120) return 0; return 1024 - (int)(el * 1024 / 120); }
+    if (el >= 200) return 1024;
+    return ds_bezier_at(ds_easing(DS_EASE_OUT), (int)(el * 65536 / 200)) >> 6;
+}
+
+static void cc_tile_rect(int i, int *x, int *y, int *w, int *h)
+{
+    int cx = cc_x() + 16, cy = TOPBAR_H + 6 + 16, tw = (CC_W - 32 - 12) / 2;
+    *x = cx + (i & 1) * (tw + 12); *y = cy + (i >> 1) * (64 + 12); *w = tw; *h = 64;
+}
+static void cc_slider_rect(int *x, int *y, int *w, int *h) { *x = cc_x() + 16; *y = TOPBAR_H + 6 + 16 + 2 * (64 + 12) + 24; *w = CC_W - 32; *h = 26; }
+static void cc_button_rect(int i, int *x, int *y, int *w, int *h)
+{
+    int cx = cc_x() + 16, tw = (CC_W - 32 - 12) / 2;
+    *x = cx + i * (tw + 12); *y = TOPBAR_H + 6 + CC_H - 16 - 40; *w = tw; *h = 40;
+}
+
+static void cc_squish(int *x, int *y, int *w, int *h)
+{
+    int sqx, sqy;
+    ds_press_scale(*x, *y, *w, *h, &sqx, &sqy);
+    if (sqx != 65536 || sqy != 65536) {
+        int nw = (int)((int64_t)*w * sqx / 65536), nh = (int)((int64_t)*h * sqy / 65536);
+        *x += (*w - nw) / 2; *y += (*h - nh) / 2; *w = nw; *h = nh;
+    }
+}
+
+static void draw_cc(void)
+{
+    if (!cc.open) return;
+    int p = cc_p();
+    if (cc.closing && p <= 0) { cc.open = 0; cc.closing = 0; dirty = 1; return; }
+    if (p < 1024) dirty = 1;
+    int px = cc_x(), py = TOPBAR_H + 6;
+    glass_panel(px, py, CC_W, CC_H, 20, p);
+    if (p < 700) return;                                                  /* the contents come in as the glass settles */
+    static const char *const names[4] = { "Network", "Dark Mode", "Do Not Disturb", "UI Sounds" };
+    int on[4] = { net_ip != 0, ui_theme.dark, notify_dnd(), sound_get_enabled() };
+    const char *sub[4] = { net_ip ? "Connected" : "Not connected", ui_theme.dark ? "On" : "Off", on[2] ? "On" : "Off", on[3] ? "On" : "Off" };
+    for (int i = 0; i < 4; i++) {
+        int x, y, w, h;
+        cc_tile_rect(i, &x, &y, &w, &h);
+        cc_squish(&x, &y, &w, &h);
+        gfx_rrect(&bs, x, y, w, h, 14, on[i] ? C_ACCENT : 0xFFFFFF, on[i] ? 255 : 34);
+        gfx_text(&bs, &ui_font_medium, x + 14, y + 12, names[i], on[i] ? 0xFFFFFF : P_TEXT, 255);
+        gfx_text(&bs, &ui_font_small, x + 14, y + 36, sub[i], on[i] ? 0xE8F0FF : P_DIM, 255);
+    }
+    int sx, sy, sw, sh;
+    cc_slider_rect(&sx, &sy, &sw, &sh);
+    gfx_text(&bs, &ui_font_small, sx + 2, sy - 20, "Volume", P_DIM, 255);
+    gfx_rrect(&bs, sx, sy, sw, sh, sh / 2, 0xFFFFFF, 34);
+    int fw = sh + (sw - sh) * cc_volume / 100;
+    gfx_rrect(&bs, sx, sy, fw, sh, sh / 2, 0xFFFFFF, 235);
+    gfx_blit_tinted(&bs, gfx_image("glyph_volume-2"), sx + 6, sy + 5, 0x6E6E78, 255);
+    for (int i = 0; i < 2; i++) {
+        int x, y, w, h;
+        cc_button_rect(i, &x, &y, &w, &h);
+        cc_squish(&x, &y, &w, &h);
+        gfx_rrect(&bs, x, y, w, h, 12, 0xFFFFFF, 34);
+        gfx_text_center(&bs, &ui_font_medium, x, y + 11, w, i ? "Settings" : "Screenshot", P_TEXT, 255);
+    }
+}
+
+static void cc_set_volume_from(int x)
+{
+    int sx, sy, sw, sh;
+    cc_slider_rect(&sx, &sy, &sw, &sh);
+    int v = (x - sx - sh / 2) * 100 / (sw - sh);
+    cc_volume = v < 0 ? 0 : v > 100 ? 100 : v;
+    audio_set_volume((uint8_t)cc_volume);
+    dirty = 1;
+}
+
+/* a press with the panel open: 1 = it was for the panel (or closed it) */
+static int cc_press(int x, int y)
+{
+    if (!cc.open || cc.closing) return 0;
+    int px = cc_x(), py = TOPBAR_H + 6;
+    if (x < px || x >= px + CC_W || y < py || y >= py + CC_H) {
+        cc_toggle();
+        return y < TOPBAR_H && x >= vol_icon_x - 6 && x < vol_icon_x + 22;      /* the icon itself only closes it */
+    }
+    for (int i = 0; i < 4; i++) {
+        int tx, ty, tw, th;
+        cc_tile_rect(i, &tx, &ty, &tw, &th);
+        if (x < tx || x >= tx + tw || y < ty || y >= ty + th) continue;
+        if (i == 0) { cc_toggle(); wm_gfx_open_native("netmon", 0); }
+        else if (i == 1) { auto_dark = 0; ui_set_dark(!ui_theme.dark); }
+        else if (i == 2) notify_set_dnd(!notify_dnd());
+        else sound_set_enabled(!sound_get_enabled());
+        sound_click();
+        dirty = 1;
+        return 1;
+    }
+    int sx, sy, sw, sh;
+    cc_slider_rect(&sx, &sy, &sw, &sh);
+    if (x >= sx && x < sx + sw && y >= sy - 4 && y < sy + sh + 4) { cc.drag = 1; cc_set_volume_from(x); return 1; }
+    for (int i = 0; i < 2; i++) {
+        int bx, by, bw, bh;
+        cc_button_rect(i, &bx, &by, &bw, &bh);
+        if (x < bx || x >= bx + bw || y < by || y >= by + bh) continue;
+        cc.open = 0; cc.closing = 0;                                            /* gone at once, so it is not in the picture */
+        if (i == 0) shot_at_ms = debugmon_uptime_ms() + 120; else wm_gfx_open_native("settings", 0);
+        dirty = 1;
+        return 1;
+    }
+    return 1;
+}
+
 static void draw_overlays(void)
 {
     if (snap_zone && drag_win) {
@@ -3263,6 +3497,8 @@ static void draw_overlays(void)
     }
     if (at.active) draw_at();
     if (spot.active) draw_spot();
+    draw_cc();
+    draw_shot_area();
 }
 
 /* Logging in: the blurred lock screen clears into the desktop, the way the Mac's does. */
@@ -3829,6 +4065,7 @@ static void press(int x, int y)
             return;
         }
     }
+    if (session == 0 && cc_press(x, y)) { dirty = 1; return; }
     /* notifications sit above everything but the password sheet */
     {
         char app[24];
@@ -3877,7 +4114,7 @@ static void press(int x, int y)
         if (x >= eject_x - 6 && x < eject_x + 22) { open_menu(MENU_EJECT, eject_x - 6, TOPBAR_H + 2); return; }
         if (x >= search_x - 6 && x < search_x + 22) { launcher_open = 1; dirty = 1; }
         else if (x >= eth_icon_x - 6 && x < eth_icon_x + 22) wm_gfx_open_native("netmon", 0);
-        else if (x >= vol_icon_x - 6 && x < vol_icon_x + 22) { sound_set_enabled(!sound_get_enabled()); dirty = 1; }
+        else if (x >= vol_icon_x - 6 && x < vol_icon_x + 22) { cc_toggle(); sound_click(); dirty = 1; }
         return;
     }
     int d = dock_hit(x, y);
@@ -3990,13 +4227,21 @@ void wm_gfx_tick(void)
         rpressed = 0;
     }
 
+    if (shot_at_ms && debugmon_uptime_ms() >= shot_at_ms) { shot_at_ms = 0; shot_save(back, 0, 0, SW, SH); }
+    if (shot.active) { shot_area_step(pressed, released); pressed = rpressed = released = 0; }
+    if (cc.drag) { if (btn & 1) { if (moved) cc_set_volume_from(mx); } else cc.drag = 0; }
+
     /* desktop shortcuts: Ctrl+Left and Ctrl+Right change the Space, Ctrl+Up and F3 show Mission Control */
     {
         int hk = keyboard_hotkey;
         keyboard_hotkey = 0;
-        keyboard_hotkey_esc = mc.phase == 1 || spot.active || at.active;
+        keyboard_hotkey_esc = mc.phase == 1 || spot.active || at.active || shot.active || cc.open;
         if (hk && session == 0 && !launcher_open && !(sheet.active && !sheet.done) && !menu_which && !drag_win && !resize_win) {
-            if (hk == 7) { if (spot.active) spot_close(1); else spot_open(); }
+            if (hk == 9) { if (cc.open) cc.open = 0; shot_stop(); shot_save(back, 0, 0, SW, SH); }
+            else if (hk == 10) shot_area_begin();
+            else if (hk == 6 && shot.active) shot_stop();
+            else if (hk == 6 && cc.open) cc_toggle();
+            else if (hk == 7) { if (spot.active) spot_close(1); else spot_open(); }
             else if (hk == 8) { if (at.active) { at.idx = (at.idx + 1) % at.n; dirty = 1; } else at_open(); }
             else if (hk == 6 && spot.active) spot_close(1);
             else if (hk == 6 && at.active) at_close(0);

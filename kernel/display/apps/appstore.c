@@ -86,6 +86,17 @@ static const struct { const char *name, *publisher; uint32_t top, bot; } meta[] 
     { "node24",     "OpenJS Foundation",           0x7BC36B, 0x1F5B2E },
     { "git",        "Git Project",                 0xF39B6B, 0xA32F23 },
     { "vim",        "Vim contributors",            0x5FB760, 0x16573A },
+    { "nano", "GNU Project", 0x78C8AA, 0x1E7864 },
+    { "htop", "htop team", 0x78DC78, 0x1E823C },
+    { "tmux", "tmux contributors", 0x6E788C, 0x282E42 },
+    { "ripgrep", "Andrew Gallant", 0xFFAA6E, 0xC85028 },
+    { "jq", "jq contributors", 0x96A0E6, 0x3C46A0 },
+    { "sqlite", "SQLite", 0x6EBEF0, 0x1E5AAA },
+    { "openssh", "OpenBSD Project", 0x6E7882, 0x282E38 },
+    { "wget", "GNU Project", 0xB4BECD, 0x5A6478 },
+    { "curl", "Daniel Stenberg", 0x5AC8C8, 0x146E82 },
+    { "strace", "strace contributors", 0xFAC85A, 0xC87814 },
+    { "gdb", "GNU Project", 0xF07878, 0x961E32 },
 };
 
 static int meta_of(const tpkg_app_t *a)
