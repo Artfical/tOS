@@ -1,4 +1,6 @@
-# git commit works
+# The Calculator can be read, and Firefox keeps site data
 
 ## desktop | Fixed
-- `git commit` no longer ends with `fatal: mmap failed: Bad file descriptor`. A program that closes standard output and opens a file (Git does) is given descriptor 1 for it, as on Linux; mapping that file into memory was refused because descriptors 0 to 2 were never looked up. They now stand for the file they were redirected to.
+- The Calculator shows its digits and its result in white: they were dark grey on its dark display when the light theme was on, and could not be read.
+- Firefox's site storage (IndexedDB) works: Linux programs can now ask how much room a file system has left (`statfs` and `fstatfs`), which Firefox's storage code needs before it opens a database.
+- The `alsa-lib` plugin that lets Firefox play through the sound card loads again (it was built in a way that needed a symbol the library does not have). Firefox's sound still starts late or not at all on some runs; see Drivers in the docs.

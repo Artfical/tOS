@@ -1,6 +1,9 @@
 #include "../uiapp.h"
 #include "string.h"
 
+/* the calculator is dark in every theme (its own panel and keys): its text is white, not the theme's text colour (dark in the light theme) */
+#define CALC_TEXT 0xFFFFFF
+
 /*
  * Calculator. Numbers are fixed point with six decimals in a 64-bit integer, because the ARM
  * kernel has no floating point -- enough for twelve digits before the point.
@@ -151,7 +154,7 @@ static void calc_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
     if (c->error) strcpy(shown, "Error");
     else format(c->typing ? c->cur : (c->op ? c->acc : c->cur), shown);
     const ui_font_t *f = gfx_text_width(&ui_font_huge, shown) < w - 30 ? &ui_font_huge : &ui_font_title;
-    gfx_text(s, f, x + w - 16 - gfx_text_width(f, shown), y + TOPH - f->line_h - 8, shown, UI_TEXT, 255);
+    gfx_text(s, f, x + w - 16 - gfx_text_width(f, shown), y + TOPH - f->line_h - 8, shown, CALC_TEXT, 255);
     if (c->op) {
         char o[2] = { (char)c->op, 0 };
         gfx_text(s, &ui_font_medium, x + 18, y + 18, o, UI_ORANGE, 255);
@@ -168,7 +171,7 @@ static void calc_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
             if (c->hot == r * 4 + col) bg = gfx_mix(bg, 0xFFFFFF, 70);
             gfx_rrect(s, x + bx, y + by, bw, bh, BTN / 2, bg, 255);
             const char *label = !strcmp(k, "*") ? "\xC3\x97" : !strcmp(k, "/") ? "\xC3\xB7" : k;   /* × ÷ */
-            uint32_t fg = (is_op && c->op == k[0] && !c->typing) ? UI_ORANGE : UI_TEXT;
+            uint32_t fg = (is_op && c->op == k[0] && !c->typing) ? UI_ORANGE : CALC_TEXT;
             if (r == 4 && col == 0) gfx_text(s, &ui_font_title, x + bx + 24, y + by + (bh - 30) / 2, label, fg, 255);
             else gfx_text_center(s, &ui_font_title, x + bx, y + by + (bh - 30) / 2, bw, label, fg, 255);
         }

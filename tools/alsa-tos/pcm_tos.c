@@ -19,6 +19,7 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <stdarg.h>
+#include <time.h>
 
 typedef struct {
     snd_pcm_ioplug_t io;
@@ -31,6 +32,8 @@ typedef struct {
 } tos_t;
 
 static FILE *dbglog;
+static unsigned long n_transfer, n_pointer;
+static long ms_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (long)(ts.tv_sec % 100000) * 1000 + ts.tv_nsec / 1000000; }
 static int dbg_on(void) { return getenv("TOS_ALSA_DEBUG") || access("/tmp/tos-alsa-debug", F_OK) == 0; }
 /* every line goes to /tmp/alsa-tos.log (a few per stream: opening, preparing, the first transfers);
  * to stderr only when debugging is on (the environment variable, or the file /tmp/tos-alsa-debug exists) */
@@ -43,14 +46,16 @@ static void dlog(const char *fmt, ...)
     if (dbg_on()) { fputs(buf, stderr); fflush(stderr); }
 }
 #define DBG(...) dlog(__VA_ARGS__)
-static int tos_start(snd_pcm_ioplug_t *io) { (void)io; DBG("start\n"); return 0; }
-static int tos_stop(snd_pcm_ioplug_t *io) { (void)io; return 0; }
+static int tos_start(snd_pcm_ioplug_t *io) { (void)io; DBG("%ld start (transfers so far %lu)\n", ms_now(), n_transfer); return 0; }
+static int tos_stop(snd_pcm_ioplug_t *io) { (void)io; DBG("%ld stop (transfers %lu, pointer calls %lu)\n", ms_now(), n_transfer, n_pointer); return 0; }
 static int tos_prepare(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; t->hw = 0; t->have_last = 0; DBG("prepare rate %u channels %u format %d period %lu buffer %lu\n", io->rate, io->channels, (int)io->format, (unsigned long)io->period_size, (unsigned long)io->buffer_size); return 0; }
-static int tos_drain(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; ioctl(t->fd, 0x5001 /* SNDCTL_DSP_SYNC: what waits in the card's buffer is played */, 0); return 0; }
+static int tos_drain(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; DBG("%ld drain\n", ms_now()); ioctl(t->fd, 0x5001 /* SNDCTL_DSP_SYNC: what waits in the card's buffer is played */, 0); return 0; }
 
 static snd_pcm_sframes_t tos_pointer(snd_pcm_ioplug_t *io)
 {
     tos_t *t = io->private_data;
+    n_pointer++;
+    if (n_pointer <= 3 || n_pointer % 20000 == 0) DBG("%ld pointer call %lu: hw %lu\n", ms_now(), n_pointer, (unsigned long)t->hw);
     return (snd_pcm_sframes_t)(t->hw % io->buffer_size);
 }
 
@@ -117,13 +122,18 @@ static snd_pcm_sframes_t tos_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channe
     }
     if (n && write_all(t->fd, out, (size_t)n * 4) < 0) { DBG("write /dev/dsp failed errno %d\n", errno); return -EIO; }
     t->hw += size;
-    { static int shown; if (shown++ < 3) DBG("transfer %lu in -> hw %lu\n", (unsigned long)size, (unsigned long)t->hw); }
+    n_transfer++;
+    if (n_transfer <= 5 || n_transfer % 2000 == 0) {                       /* (a sample of them: the time, how many, and how loud the first frame is) */
+        int16_t peak = 0;
+        for (unsigned k = 0; k < 64 && k < size; k++) { int16_t v = (int16_t)(sample_of(in + (size_t)k * bytes, io->format) * 32767.0f); if (v < 0) v = (int16_t)-v; if (v > peak) peak = v; }
+        DBG("%ld transfer %lu: %lu frames -> hw %lu, first 64 frames peak %d\n", ms_now(), n_transfer, (unsigned long)size, (unsigned long)t->hw, (int)peak);
+    }
     return (snd_pcm_sframes_t)size;
 }
 
 static int tos_close(snd_pcm_ioplug_t *io)
 {
-    DBG("close\n");
+    DBG("%ld close (transfers %lu)\n", ms_now(), n_transfer);
     tos_t *t = io->private_data;
     if (t->fd >= 0) close(t->fd);
     if (t->nullfd >= 0) close(t->nullfd);

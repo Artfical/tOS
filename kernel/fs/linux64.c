@@ -1907,7 +1907,21 @@ void linux64_syscall(registers_t *r)
         case 161: { uint32_t u, g; task_get_cred(&u, &g); ret = u == 0 ? 0 : (uint64_t)-EPERM; break; }  /* chroot: tOS has one root */
         case 125: ret = (uint64_t)-EINVAL; break;                              /* capget */
         case 131: ret = sys_sigaltstack(a, b, r); break;                       /* sigaltstack */
-        case 137: case 138: ret = (uint64_t)-ENOSYS; break;                    /* statfs, fstatfs */
+        case 137: case 138: {                                                  /* statfs(path, buf), fstatfs(fd, buf) */
+            /* none of tOS's filesystems can say how much is free: every one reports the same roomy 16 GB volume of 4 KB blocks, half of it free */
+            uint64_t sf[15] = { 0xEF53, 4096, 4u << 20, 2u << 20, 2u << 20, 1u << 20, 1u << 19, 0, 255, 4096, 0, 0, 0, 0, 0 };
+            if (!lx_user_wr_ok(b, sizeof sf)) { ret = (uint64_t)-EFAULT; break; }
+            if (nr == 137) {
+                if (!lx_user_cstr_ok(a)) { ret = (uint64_t)-EFAULT; break; }
+                ret = call32(33, a, 0, 0, 0, 0, 0, r);                       /* access(path, F_OK): is it there */
+            } else {
+                linux_stat64_t fs_;
+                int fr = lx_fd_stat((int)a, &fs_);
+                ret = fr < 0 ? (uint64_t)(int64_t)fr : 0;
+            }
+            if (ret == 0) memcpy((void *)(uintptr_t)b, sf, sizeof sf);
+            break;
+        }
         case 140: ret = 20; break;                                             /* getpriority: nice 0 is 20 here, as the kernel reports it */
         case 141: ret = 0; break;                                              /* setpriority */
         case 251: case 252: ret = 0; break;                                    /* ioprio_set, ioprio_get */

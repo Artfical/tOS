@@ -28,6 +28,8 @@ Compile it with `gcc play.c -o play -lasound` after `sudo tpkg install alsa-lib 
 
 Firefox plays through ALSA with that plugin. Its build has to be patched for one bug in cubeb, Mozilla's audio library: its ALSA backend asks how many channels the device has with a structure it never filled in (see `.github/workflows/firefox.yml`, step Patches).
 
+The plugin works and the card plays what it is given, but Firefox's own sound is not reliable yet: the page's audio stream sometimes starts late (about 15 seconds after the click) and sometimes not at all, with the same page and the same build. The plugin writes a short log to `/tmp/alsa-tos.log` (when it opens, the first transfers, then one line in two thousand): sound that is all zeros there means Firefox itself is giving no sound. The Firefox package sets `media.cubeb.sandbox` to false, so the sound runs in the page's own process (the separate audio server could not create the stream at all).
+
 ## What is not there
 
 - Recording (the microphone): no capture.

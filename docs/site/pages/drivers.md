@@ -30,7 +30,7 @@ UHCI, OHCI, EHCI and xHCI host controllers, for keyboards, mice and storage.
 
 Sound Blaster 16 and Intel AC97 (in QEMU: `-device AC97` or `-soundhw sb16`; in VirtualBox choose ICH AC97; in VMware set the sound card to AC97). Programs play through `/dev/dsp`, and ALSA programs (such as Firefox) through the `alsa-lib` package's plugin, which makes the ALSA `default` device play through `/dev/dsp`. System sounds (the beeps and the Dock's own sounds) use the same card.
 
-Firefox's own sound does not work yet: its audio stream does not start on tOS (this is known and being fixed). There is no recording, and no driver for Intel HDA sound cards (most PCs) yet. `soundinfo` in the Terminal says which card tOS found. See [Sound for programs](dev-sound).
+Firefox's own sound is not reliable yet: the plugin and the card work, but Firefox's audio stream sometimes starts late and sometimes not at all (being investigated). There is no recording, and no driver for Intel HDA sound cards (most PCs) yet. `soundinfo` in the Terminal says which card tOS found. See [Sound for programs](dev-sound).
 
 ## Input
 
