@@ -401,6 +401,7 @@ static int load_file_bytes(proc_t *p, const char *path, uint64_t off, uint64_t v
 
 static const char *fd_path(proc_t *p, int fd)
 {
+    if (p && fd >= 0 && fd <= 2 && p->std_fd[fd] > 2) fd = p->std_fd[fd];      /* 0, 1 or 2 redirected to a file (dup2, or closed and reopened: git maps what it opened as 1): that file */
     if (!p || fd < 3 || fd - 3 >= PROC_MAX_FDS || p->fd[fd - 3] < 0) return 0;
     return p->fdpath[fd - 3];
 }

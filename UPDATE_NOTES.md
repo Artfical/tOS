@@ -1,4 +1,4 @@
-# Quick Look in Files
+# git commit works
 
-## desktop | New
-- **Quick Look**: select an item in Files and press Space to look at it without opening it: a picture is shown, a text file shows its first lines, anything else shows its kind and size. The arrow keys move to the next item with the preview open; Space or Esc closes it.
+## desktop | Fixed
+- `git commit` no longer ends with `fatal: mmap failed: Bad file descriptor`. A program that closes standard output and opens a file (Git does) is given descriptor 1 for it, as on Linux; mapping that file into memory was refused because descriptors 0 to 2 were never looked up. They now stand for the file they were redirected to.
