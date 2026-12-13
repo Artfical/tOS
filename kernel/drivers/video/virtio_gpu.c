@@ -45,7 +45,19 @@ typedef struct {
     uint8_t *cmd;                               /* the command goes here, its answer 2048 bytes in */
     uint64_t cmd_phys;
     uint16_t size, last_used, notify_off;
+    uint16_t avail_idx;                         /* what has been given to the device */
+    uint8_t busy;                               /* bit n: asynchronous slot n (1..7) has a command the device has not finished */
+    uint8_t sync_done;                          /* the command of slot 0 has been answered */
 } vg_queue_t;
+
+/* Commands that need no answer from us (the transfer and the flush of a frame) go to asynchronous slots: the desktop goes on drawing while
+ * the host copies the rectangle. A slot is 256 bytes of the queue's page (the command, its answer 128 bytes in); slot 0 is the old
+ * synchronous one (command at 0, answer at 2048). */
+#define SLOT_BYTES 256
+#define SLOT_RESP 128
+#define NSLOTS 8
+static uint32_t flushes_async, slot_waits, cmd_errors;
+static uint64_t fence_next, fence_done;
 
 static volatile uint8_t *common, *notify_base;
 static uint32_t notify_mult;
@@ -80,11 +92,7 @@ static volatile uint8_t *map_bar(const pci_device_t *p, int bar, uint32_t off, u
     if ((lo & 6u) == 4u) phys |= (uint64_t)pci_read_config(p->bus, p->device, p->func, (uint8_t)(0x14 + bar * 4)) << 32;
     if (!phys) return 0;
     phys += off;
-    if (phys + len > 0x100000000ull) {
-        uint64_t a = phys & ~(uint64_t)(PAGE_SIZE - 1), e = (phys + len + PAGE_SIZE - 1) & ~(uint64_t)(PAGE_SIZE - 1);
-        for (; a < e; a += PAGE_SIZE)
-            if (paging_map_in(paging_kernel_dir(), (uint64_t)P2V(a), a, PTE_WRITABLE | PTE_PCD) != 0) return 0;
-    }
+    if (phys + len > 0x100000000ull) return (volatile uint8_t *)paging_map_mmio(phys, len);
     return (volatile uint8_t *)P2V(phys);
 }
 
@@ -103,13 +111,44 @@ static int queue_setup(vg_queue_t *q, int index)
     q->cmd = cv;
     q->cmd_phys = V2P(cv);
     q->desc = rv; q->avail = rv + 512; q->used = rv + 1024;
-    q->size = n; q->last_used = 0;
+    q->size = n; q->last_used = 0; q->avail_idx = 0; q->busy = 0; q->sync_done = 0;
     C64(32) = ring;
     C64(40) = (uint64_t)ring + 512;
     C64(48) = (uint64_t)ring + 1024;
     q->notify_off = C16(30);
     C16(28) = 1;
     return 0;
+}
+
+/* takes in what the device has finished: slot 0 is the synchronous command, the others are asynchronous ones (whose answers are only counted) */
+static void reap(vg_queue_t *q)
+{
+    while (*(volatile uint16_t *)(q->used + 2) != q->last_used) {
+        uint32_t id = *(volatile uint32_t *)(q->used + 4 + 8 * (q->last_used % q->size));
+        q->last_used++;
+        if (id == 0) { q->sync_done = 1; continue; }
+        uint32_t s = id / 2;
+        if (s < NSLOTS) {
+            volatile uint32_t *r = (volatile uint32_t *)(q->cmd + s * SLOT_BYTES + SLOT_RESP);
+            if (r[0] != RESP_OK) { if (!cmd_errors) sayn("virtio_gpu: a frame command was refused, answer ", r[0]); cmd_errors++; }
+            if ((r[1] & 1) && *(volatile uint64_t *)(r + 2) > fence_done) fence_done = *(volatile uint64_t *)(r + 2);
+            q->busy &= (uint8_t)~(1u << s);
+        }
+    }
+}
+
+static void push(vg_queue_t *q, uint16_t head)
+{
+    *(volatile uint16_t *)(q->avail + 4 + 2 * (q->avail_idx % q->size)) = head;
+    q->avail_idx++;
+}
+
+static void kick(vg_queue_t *q)
+{
+    __asm__ volatile("mfence" ::: "memory");
+    *(volatile uint16_t *)(q->avail + 2) = q->avail_idx;
+    __asm__ volatile("mfence" ::: "memory");
+    *(volatile uint16_t *)(notify_base + (uint32_t)q->notify_off * notify_mult) = (uint16_t)(q == &ctlq ? 0 : 1);
 }
 
 /* a command is in q->cmd (len bytes); resp_len > 0: wait for the answer, which comes 2048 bytes in. 0 = ok */
@@ -128,19 +167,48 @@ static int submit(vg_queue_t *q, uint32_t len, uint32_t resp_len)
         *(volatile uint16_t *)(d + 30) = 0;
         memset(q->cmd + 2048, 0, resp_len);
     }
-    uint16_t idx = *(volatile uint16_t *)(q->avail + 2);
-    *(volatile uint16_t *)(q->avail + 4 + 2 * (idx % q->size)) = 0;
-    __asm__ volatile("mfence" ::: "memory");
-    *(volatile uint16_t *)(q->avail + 2) = (uint16_t)(idx + 1);
-    __asm__ volatile("mfence" ::: "memory");
-    *(volatile uint16_t *)(notify_base + (uint32_t)q->notify_off * notify_mult) = (uint16_t)(q == &ctlq ? 0 : 1);
-    for (uint32_t spin = 0; *(volatile uint16_t *)(q->used + 2) == q->last_used; spin++) {
+    q->sync_done = 0;
+    push(q, 0);
+    kick(q);
+    for (uint32_t spin = 0; !q->sync_done; spin++) {
+        reap(q);
+        if (q->sync_done) break;
         if (spin > 20000000u) { dead = 1; say("virtio_gpu: the device does not answer, giving up\n"); return -1; }
         __asm__ volatile("pause");
     }
-    q->last_used++;
     if (resp_len && *(uint32_t *)(q->cmd + 2048) != RESP_OK) return -1;
     return 0;
+}
+
+/* a free asynchronous slot of the control queue (waits for one when all seven are with the device) */
+static int slot_get(void)
+{
+    for (uint32_t spin = 0; ; spin++) {
+        reap(&ctlq);
+        for (int s = 1; s < NSLOTS; s++) if (!(ctlq.busy & (1u << s))) return s;
+        if (spin == 0) slot_waits++;
+        if (spin > 20000000u) { dead = 1; say("virtio_gpu: the device does not answer, giving up\n"); return -1; }
+        __asm__ volatile("pause");
+    }
+}
+
+/* the command in slot s (len bytes, its answer wanted: 24 bytes) goes to the device; not waited for. kick: tell the device now */
+static void slot_push(int s, uint32_t len, int do_kick)
+{
+    volatile uint8_t *d = ctlq.desc + 32 * s;                         /* two descriptors of 16 bytes: the command, its answer */
+    uint64_t base = ctlq.cmd_phys + (uint64_t)s * SLOT_BYTES;
+    *(volatile uint64_t *)(d + 0) = base;
+    *(volatile uint32_t *)(d + 8) = len;
+    *(volatile uint16_t *)(d + 12) = 1;
+    *(volatile uint16_t *)(d + 14) = (uint16_t)(2 * s + 1);
+    *(volatile uint64_t *)(d + 16) = base + SLOT_RESP;
+    *(volatile uint32_t *)(d + 24) = 24;
+    *(volatile uint16_t *)(d + 28) = 2;
+    *(volatile uint16_t *)(d + 30) = 0;
+    memset(ctlq.cmd + s * SLOT_BYTES + SLOT_RESP, 0, 24);
+    ctlq.busy |= (uint8_t)(1u << s);
+    push(&ctlq, (uint16_t)(2 * s));
+    if (do_kick) kick(&ctlq);
 }
 
 static void hdr(uint8_t *b, uint32_t type)
@@ -233,7 +301,7 @@ int virtio_gpu_attach(const pci_device_t *p)
         }
         cp = next & 0xFC;
     }
-    if (!common || !notify_base) { say("virtio_gpu: no modern virtio transport\n"); return -1; }
+    if (!common || !notify_base) { say("virtio_gpu: no modern virtio transport\n"); sayn("  common ", (uint64_t)(uintptr_t)common); sayn("  notify ", (uint64_t)(uintptr_t)notify_base); return -1; }
 
     C8(20) = 0;                                                        /* reset */
     for (int i = 0; i < 1000 && C8(20); i++) __asm__ volatile("pause");
@@ -262,6 +330,7 @@ int virtio_gpu_set_mode(int w, int h)
 {
     if (!ready || dead || w <= 0 || h <= 0 || (uint32_t)w * (uint32_t)h > MAX_PIXELS) return -1;
     if (scanout_set && w == cur_w && h == cur_h) return 0;
+    virtio_gpu_wait_idle();
     if (scanout_set) { cmd_scanout(0, 0, 0); cmd_unref(RES_SCREEN); }
     scanout_set = 0;
     uint32_t bytes = (uint32_t)w * (uint32_t)h * 4;
@@ -281,8 +350,44 @@ void virtio_gpu_flush(int x, int y, int w, int h)
     if (x + w > cur_w) w = cur_w - x;
     if (y + h > cur_h) h = cur_h - y;
     if (w <= 0 || h <= 0) return;
-    if (cmd_transfer(RES_SCREEN, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, (uint32_t)cur_w * 4) == 0)
-        cmd_flush(RES_SCREEN, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h);
+    if (ctlq.size < 16) {                                              /* a device with a short queue: the synchronous way */
+        if (cmd_transfer(RES_SCREEN, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, (uint32_t)cur_w * 4) == 0)
+            cmd_flush(RES_SCREEN, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h);
+        return;
+    }
+    int s1 = slot_get();
+    if (s1 < 0) return;
+    uint32_t *c = (uint32_t *)(ctlq.cmd + s1 * SLOT_BYTES);
+    hdr((uint8_t *)c, CMD_TRANSFER);
+    c[6] = (uint32_t)x; c[7] = (uint32_t)y; c[8] = (uint32_t)w; c[9] = (uint32_t)h;
+    uint64_t off = (uint64_t)y * (uint32_t)cur_w * 4 + (uint64_t)x * 4;
+    c[10] = (uint32_t)off; c[11] = (uint32_t)(off >> 32);
+    c[12] = RES_SCREEN; c[13] = 0;
+    slot_push(s1, 56, 0);
+    int s2 = slot_get();
+    if (s2 < 0) { kick(&ctlq); return; }
+    c = (uint32_t *)(ctlq.cmd + s2 * SLOT_BYTES);
+    hdr((uint8_t *)c, CMD_FLUSH);
+    ((vg_hdr_t *)c)->flags = 1;                                        /* VIRTIO_GPU_FLAG_FENCE: its answer says the frame is on the host */
+    ((vg_hdr_t *)c)->fence = ++fence_next;
+    c[6] = (uint32_t)x; c[7] = (uint32_t)y; c[8] = (uint32_t)w; c[9] = (uint32_t)h; c[10] = RES_SCREEN; c[11] = 0;
+    slot_push(s2, 48, 1);
+    flushes_async++;
+}
+
+/* the newest frame the host has finished showing (a flush's fence), and the newest one sent: a program that wants to know when its frame is
+ * on the screen (a page flip) compares them */
+uint64_t virtio_gpu_fence_sent(void) { return fence_next; }
+uint64_t virtio_gpu_fence_done(void) { if (ready) reap(&ctlq); return fence_done; }
+
+/* waits for everything sent to the device (before the memory behind a resource is freed, or a mode changes) */
+void virtio_gpu_wait_idle(void)
+{
+    for (uint32_t spin = 0; ready && !dead && ctlq.busy; spin++) {
+        reap(&ctlq);
+        if (spin > 20000000u) { dead = 1; say("virtio_gpu: the device does not answer, giving up\n"); return; }
+        __asm__ volatile("pause");
+    }
 }
 
 static int cursor_have, cur_hx, cur_hy;

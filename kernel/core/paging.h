@@ -48,6 +48,7 @@ uint64_t paging_virt_to_phys(uint64_t *dir, uint64_t virt);
 uint64_t *paging_kernel_dir(void);
 uint64_t *paging_current_dir(void);                     /* the tables loaded in CR3 */
 int  paging_map_in(uint64_t *dir, uint64_t virt, uint64_t phys, uint64_t flags);   /* 0 = ok */
+volatile void *paging_map_mmio(uint64_t phys, uint64_t len);   /* device memory at any physical address (uncached), 0 = no room */
 int  paging_unmap_in(uint64_t *dir, uint64_t virt, uint64_t *phys_out);
 int  paging_protect_in(uint64_t *dir, uint64_t virt, uint64_t flags);
 /* Is [virt, virt+len) mapped user-accessible (and writable when `write`) in the loaded tables? */

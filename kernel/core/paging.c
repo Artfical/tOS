@@ -29,6 +29,8 @@ uint64_t *paging_current_dir(void)
     return (uint64_t *)P2V(cr3 & ADDR_MASK);
 }
 
+static uint64_t *direct_pdpt;                         /* the direct map's PDPT (see paging_map_mmio) */
+
 void paging_init(void)
 {
     kernel_pml4 = new_table();
@@ -38,6 +40,7 @@ void paging_init(void)
     if (total < 0x100000000ull) total = 0x100000000ull;
     uint64_t *pdpt_direct = new_table();
     kernel_pml4[256] = V2P(pdpt_direct) | PTE_PRESENT | PTE_WRITABLE;
+    direct_pdpt = pdpt_direct;
     uint64_t *first_pds[2] = { 0, 0 };
     for (uint64_t gb = 0; gb * 0x40000000ull < total && gb < 512; gb++) {
         uint64_t *pd = new_table();
@@ -55,6 +58,39 @@ void paging_init(void)
 
     paging_switch(kernel_pml4);
     terminal_writestring("[OK] Paging enabled\n");
+}
+
+/* Device memory above the direct map (a 64-bit BAR the firmware put high: QEMU's virtio-vga is at 56 TB): mapped, uncached, with 2 MB pages in the
+ * unused top half of the direct map's PDPT (the same tables every address space shares, so it is there for all of them). Returns where it is, 0 = no room. */
+#define MMIO_WINDOW_GB 256ull
+static struct { uint64_t base, span, virt; } mmio_maps[16];
+static int mmio_nmaps;
+static uint64_t mmio_next;
+
+volatile void *paging_map_mmio(uint64_t phys, uint64_t len)
+{
+    if (!direct_pdpt || !len) return 0;
+    uint64_t base = phys & ~0x1FFFFFull, end = (phys + len + 0x1FFFFFull) & ~0x1FFFFFull, span = end - base;
+    for (int i = 0; i < mmio_nmaps; i++)
+        if (base >= mmio_maps[i].base && end <= mmio_maps[i].base + mmio_maps[i].span)
+            return (volatile void *)(uintptr_t)(mmio_maps[i].virt + (phys - mmio_maps[i].base));
+    if (mmio_nmaps >= 16 || mmio_next + span > (512ull - MMIO_WINDOW_GB) * 0x40000000ull) return 0;
+    uint64_t virt = DIRECT_MAP_BASE + MMIO_WINDOW_GB * 0x40000000ull + mmio_next;
+    for (uint64_t o = 0; o < span; o += 0x200000ull) {
+        uint64_t va = virt + o, gb = (va - DIRECT_MAP_BASE) >> 30;
+        if (!(direct_pdpt[gb] & PTE_PRESENT)) {
+            uint64_t *pd = new_table();
+            if (!pd) return 0;
+            direct_pdpt[gb] = V2P(pd) | PTE_PRESENT | PTE_WRITABLE;
+        }
+        uint64_t *pd = table(direct_pdpt[gb]);
+        pd[(va >> 21) & 511] = (base + o) | PTE_PRESENT | PTE_WRITABLE | PTE_HUGE | PTE_PCD;
+        asm volatile("invlpg (%0)" : : "r"(va) : "memory");
+    }
+    mmio_maps[mmio_nmaps].base = base; mmio_maps[mmio_nmaps].span = span; mmio_maps[mmio_nmaps].virt = virt;
+    mmio_nmaps++;
+    mmio_next += span;
+    return (volatile void *)(uintptr_t)(virt + (phys - base));
 }
 
 void paging_map(uint64_t virt, uint64_t phys, uint32_t flags)

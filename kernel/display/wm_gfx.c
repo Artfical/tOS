@@ -2346,10 +2346,8 @@ static void poll_volumes(void)
 }
 
 /* the wallpaper, the desktop's icons and the windows of one Space: all but the Dock and the top bar */
-static void compose_desk(int sp)
+static void compose_desk_windows(int sp)
 {
-    draw_wallpaper();
-    if (session == 0) draw_desktop_disks();
     int order[MAX_WINDOWS], n = 0;
     for (int i = 0; i < MAX_WINDOWS; i++) if (windows[i].open && !windows[i].minimized && windows[i].space == sp) order[n++] = i;
     for (int i = 1; i < n; i++) {
@@ -2361,11 +2359,25 @@ static void compose_desk(int sp)
     for (int i = 0; i < n; i++) if (windows[order[i]].pinned) draw_window_g(&windows[order[i]]);
 }
 
+static void compose_desk(int sp)
+{
+    draw_wallpaper();
+    if (session == 0) draw_desktop_disks();
+    compose_desk_windows(sp);
+}
+
+uint64_t prof_wall, prof_wins, prof_chrome;                             /* what compose spends on the wallpaper copy, the windows, and the dock, bars and overlays */
+
 static void compose(void)
 {
     if (session == 2) { draw_login(); return; }
     if (launcher_open) { draw_launcher(); return; }
-    compose_desk(cur_space);
+    uint64_t t0 = tsc_read();
+    draw_wallpaper();
+    if (session == 0) draw_desktop_disks();
+    uint64_t t1 = tsc_read();
+    compose_desk_windows(cur_space);
+    uint64_t t2 = tsc_read();
     if (session == 0) draw_dock();
     draw_topbar();
     draw_menu();
@@ -2373,6 +2385,8 @@ static void compose(void)
     draw_sheet();
     draw_fdrag();
     draw_overlays();
+    uint64_t t3 = tsc_read();
+    prof_wall += t1 - t0; prof_wins += t2 - t1; prof_chrome += t3 - t2;
 }
 
 static void cursor_erase(void)
@@ -4495,11 +4509,15 @@ void wm_gfx_tick(void)
                 ui_num(l + strlen(l), (int64_t)(prof_compose / per_us / prof_frames)); strcat(l, " us, present ");
                 ui_num(l + strlen(l), (int64_t)(prof_present / per_us / prof_frames)); strcat(l, " us, of compose the glass ");
                 ui_num(l + strlen(l), (int64_t)(ds_glass_cycles / per_us / prof_frames)); strcat(l, " us (the blur ");
-                ui_num(l + strlen(l), (int64_t)(ds_glass_blur_cycles / per_us / prof_frames)); strcat(l, " us)\n");
+                ui_num(l + strlen(l), (int64_t)(ds_glass_blur_cycles / per_us / prof_frames)); strcat(l, " us), wallpaper ");
+                ui_num(l + strlen(l), (int64_t)(prof_wall / per_us / prof_frames)); strcat(l, " us, windows ");
+                ui_num(l + strlen(l), (int64_t)(prof_wins / per_us / prof_frames)); strcat(l, " us, dock and bars ");
+                ui_num(l + strlen(l), (int64_t)(prof_chrome / per_us / prof_frames)); strcat(l, " us\n");
                 klog_write(l);
             }
             prof_compose = prof_present = 0; prof_frames = 0; prof_t0 = now;
             ds_glass_cycles = ds_glass_blur_cycles = 0;
+            prof_wall = prof_wins = prof_chrome = 0;
         }
     } else if (moved) {
         int ox = cur_x, oy = cur_y;
