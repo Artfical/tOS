@@ -59,6 +59,22 @@ static void del(Window *l, int *n, Window w)
 static void fit(Window w)
 {
     XMoveResizeWindow(dpy, w, 0, 0, (unsigned)vw, (unsigned)vh);
+    /* the program is told its size as it is now (ICCCM: also when nothing changed), so it lays out its toolbars and redraws */
+    XConfigureEvent ce;
+    memset(&ce, 0, sizeof(ce));
+    ce.type = ConfigureNotify; ce.display = dpy; ce.event = w; ce.window = w;
+    ce.x = 0; ce.y = 0; ce.width = vw; ce.height = vh; ce.above = None;
+    XSendEvent(dpy, w, False, StructureNotifyMask, (XEvent *)&ce);
+}
+
+/* a program that sets its own size afterwards (LibreOffice restores the size it had when it was closed) is put back to ours */
+static void keep_fit(void)
+{
+    for (int i = 0; i < ntop; i++) {
+        XWindowAttributes a;
+        if (!XGetWindowAttributes(dpy, top[i], &a)) continue;
+        if (a.width != vw || a.height != vh || a.x != 0 || a.y != 0) fit(top[i]);
+    }
 }
 
 static void centre(Window w)
@@ -87,6 +103,7 @@ static void publish(Window w)
     key[i] = 0;
     snprintf(name, sizeof(name), "%s", lo && key[12] ? key + 12 : key);
     if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 32);
+    if (!strcmp(key, "vlc")) snprintf(name, sizeof(name), "VLC");                       /* (a name in capitals) */
     char out[96];
     snprintf(out, sizeof(out), "%s\n%s\n", name, key);
     int fd = open(TITLE_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -158,6 +175,7 @@ int main(void)
         struct timeval tv = { 0, 250000 };
         select(fd + 1, &rd, 0, 0, &tv);
         if (read_size()) for (int i = 0; i < ntop; i++) fit(top[i]);
+        else keep_fit();
         XFlush(dpy);
     }
 }

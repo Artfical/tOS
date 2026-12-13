@@ -2550,14 +2550,48 @@ static uint32_t linux_clone(registers_t *regs, uint32_t flags, uint64_t child_st
 static uint32_t linux_futex(uint64_t uaddr, uint32_t op, uint32_t value,
                             uint64_t timeout_or_val2, uint64_t uaddr2, uint32_t val3, int time64)
 {
-    (void)uaddr2;
     uint32_t command = op & ~(0x80u | 0x100u); /* private and realtime flags */
     if ((uaddr & 3u) || !user_range_ok(uaddr, sizeof(uint32_t)))
         return (uint32_t)-EFAULT;
 
     switch (command) {
         case 1:                 /* FUTEX_WAKE */
+        case 10:                /* FUTEX_WAKE_BITSET (every bit: the same) */
             return (uint32_t)task_futex_wake(uaddr, value);
+        case 5: {               /* FUTEX_WAKE_OP: change the word at uaddr2, wake some at uaddr, and some at uaddr2 if the old value passes the test */
+            if ((uaddr2 & 3u) || !user_range_ok(uaddr2, sizeof(uint32_t))) return (uint32_t)-EFAULT;
+            uint32_t fop = (val3 >> 28) & 0xf, fcmp = (val3 >> 24) & 0xf;
+            int32_t oparg = (int32_t)((val3 >> 12) & 0xfff), cmparg = (int32_t)(val3 & 0xfff);
+            if (cmparg & 0x800) cmparg -= 0x1000;
+            if (fop & 8) { oparg = (int32_t)(1u << (oparg & 31)); fop &= 7; }
+            else if (oparg & 0x800) oparg -= 0x1000;
+            volatile uint32_t *w = (volatile uint32_t *)(uintptr_t)uaddr2;
+            int32_t old, nv;
+            do {
+                old = (int32_t)*w;
+                switch (fop) {
+                    case 0: nv = oparg; break;                         /* SET */
+                    case 1: nv = old + oparg; break;                   /* ADD */
+                    case 2: nv = old | oparg; break;                   /* OR */
+                    case 3: nv = old & ~oparg; break;                  /* ANDN */
+                    case 4: nv = old ^ oparg; break;                   /* XOR */
+                    default: return (uint32_t)-ENOSYS;
+                }
+            } while (!__sync_bool_compare_and_swap(w, (uint32_t)old, (uint32_t)nv));
+            int woken = task_futex_wake(uaddr, value);
+            int pass;
+            switch (fcmp) {
+                case 0: pass = old == cmparg; break;
+                case 1: pass = old != cmparg; break;
+                case 2: pass = old < cmparg; break;
+                case 3: pass = old <= cmparg; break;
+                case 4: pass = old > cmparg; break;
+                case 5: pass = old >= cmparg; break;
+                default: return (uint32_t)-ENOSYS;
+            }
+            if (pass) woken += task_futex_wake(uaddr2, (uint32_t)timeout_or_val2);
+            return (uint32_t)woken;
+        }
         case 0:                 /* FUTEX_WAIT */
         case 9: {               /* FUTEX_WAIT_BITSET */
             uint64_t deadline = 0;

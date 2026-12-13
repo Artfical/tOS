@@ -8,8 +8,8 @@ A package is offered to your system only when its build can run it, so the list 
 | Package | Version | Licence | Description |
 |---|---|---|---|
 | busybox | 1.36.1-3 | GPL-2.0 | Core utilities and shell (ash) |
-| zlib | 1.2.13 | Zlib | Compression library |
-| openssl | 3.0.2 | Apache-2.0 | TLS/SSL and crypto |
+| zlib | 1.3.2 | Zlib | Compression library |
+| openssl | 3.5.10 | Apache-2.0 | TLS/SSL and crypto |
 | ca-certificates | 20260816 | MPL-2.0 | Trusted root certificates |
 | ncurses | 6.5 | MIT | Terminal handling |
 | readline | 8.2 | GPL-3.0 | Line editing |
@@ -105,8 +105,8 @@ A package is offered to your system only when its build can run it, so the list 
 | gdb | 17.2 | GPL-3.0-or-later | The GNU debugger (needs ptrace) |
 | strace | 7.3 | LGPL-2.1-or-later | Shows a program's system calls |
 | openssh | 10.6p1-5 | BSD-3 | SSH client and server |
-| openssl | 3.0.2 | Apache-2.0 | TLS/SSL |
-| zlib | 1.2.13 | Zlib | Compression library |
+| openssl | 3.5.10 | Apache-2.0 | TLS/SSL |
+| zlib | 1.3.2 | Zlib | Compression library |
 | sqlite | 3.46.1 | Public domain | Embedded database |
 | pcre2 | 10.44 | BSD-3 | Regex library |
 | libffi | 3.4.6 | MIT | FFI library |
@@ -115,7 +115,9 @@ A package is offered to your system only when its build can run it, so the list 
 
 | Package | Version | Licence | Description |
 |---|---|---|---|
-| xorg | 1.19.7 | MIT | Xfbdev server, tos-x, X11 libs |
+| xorg | 1.19.7-8 | MIT | Xfbdev server, tos-x, X11 libs |
+| libreoffice | 7.3.7-6 | MPL-2.0 | Writer, Calc, Impress, Draw and Math |
+| vlc | 3.0.24 | GPL-2.0+ | VLC media player |
 | tcltk | 8.6.16 | TCL | Tcl/Tk for windowed programs |
 | python3-tk | 3.14.10 | PSF-2.0 | tkinter for Python 3.14 |
 | python3.13-tk | 3.13.18 | PSF-2.0 | tkinter for Python 3.13 |

@@ -70,6 +70,10 @@
           "label": "LibreOffice"
         },
         {
+          "slug": "vlc",
+          "label": "VLC media player"
+        },
+        {
           "slug": "system-apps",
           "label": "Activity, Network and Disk Utility"
         },
