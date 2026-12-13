@@ -1825,6 +1825,35 @@ void linux64_syscall(registers_t *r)
             ret = (uint64_t)-EINTR;
             break;
         }
+        case 128: {                                                            /* rt_sigtimedwait(set, info, timeout, size): wait for a signal of the set (sigwait is this) */
+            task_t *t = task_current(); proc_t *pp = proc_current();
+            uint64_t m = 0, tmo[2] = { 0, 0 };
+            if (d != 8) { ret = (uint64_t)-EINVAL; break; }
+            if (!lx_user_range_ok(a, 8)) { ret = (uint64_t)-EFAULT; break; }
+            memcpy(&m, (const void *)(uintptr_t)a, 8);
+            m &= ~(SIGBIT(9) | SIGBIT(19));
+            if (c) {
+                if (!lx_user_range_ok(c, 16)) { ret = (uint64_t)-EFAULT; break; }
+                memcpy(tmo, (const void *)(uintptr_t)c, 16);
+            }
+            uint64_t deadline = c ? debugmon_uptime_ms64() + tmo[0] * 1000 + tmo[1] / 1000000 : 0;
+            for (;;) {
+                proc_timers_poll(pp);
+                uint64_t got = (pp->sig_pending | t->sig_tpending) & m;
+                if (got) {                                                     /* one of them is waiting: it is taken, and no handler runs */
+                    int sig = 1;
+                    while (!(got & SIGBIT(sig))) sig++;
+                    pp->sig_pending &= ~SIGBIT(sig); t->sig_tpending &= ~SIGBIT(sig);
+                    if (b && lx_user_wr_ok(b, 128)) { memset((void *)(uintptr_t)b, 0, 128); *(int *)(uintptr_t)b = sig; }   /* siginfo: si_signo */
+                    ret = (uint64_t)sig;
+                    break;
+                }
+                if ((pp->sig_pending | t->sig_tpending) & ~t->sig_blocked & ~m) { ret = (uint64_t)-EINTR; break; }   /* another one has a handler to run */
+                if (c && debugmon_uptime_ms64() >= deadline) { ret = (uint64_t)-EAGAIN; break; }
+                task_sleep(20);
+            }
+            break;
+        }
         case 82:  ret = call32(38, a, b, 0, 0, 0, 0, r); break;                /* rename */
         case 83:  ret = call32(39, a, b, 0, 0, 0, 0, r); break;                /* mkdir */
         case 84:  ret = call32(40, a, 0, 0, 0, 0, 0, r); break;                /* rmdir */

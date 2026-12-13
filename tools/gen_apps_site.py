@@ -40,6 +40,7 @@ META = {   # who makes what, and the colours of an app's featured card: as in tO
     'firefox': ('Mozilla', '#FF8A3D', '#6C2BD9'), 'wine': ('WineHQ', '#C2506B', '#4E1330'), 'gcc': ('GNU Project', '#6C8BD0', '#1B2F66'),
     'python3.13': ('Python Software Foundation', '#4C9BE8', '#1B3F8F'), 'node24': ('OpenJS Foundation', '#7BC36B', '#1F5B2E'),
     'git': ('Git Project', '#F39B6B', '#A32F23'), 'vim': ('Vim contributors', '#5FB760', '#16573A'),
+    'libreoffice': ('The Document Foundation', '#4FC35A', '#0F6B1E'),
     'nano': ('GNU Project', '#78C8AA', '#1E7864'),
     'htop': ('htop team', '#78DC78', '#1E823C'),
     'tmux': ('tmux contributors', '#6E788C', '#282E42'),
@@ -55,7 +56,8 @@ META = {   # who makes what, and the colours of an app's featured card: as in tO
 NAV = [('Discover', 'star', '/'), ('Create', 'pen-tool', '/create/'), ('Work', 'plane', '/work/'), ('Play', 'rocket', '/play/'),
        ('Develop', 'square-terminal', '/develop/'), ('Categories', 'layout-grid', '/categories/')]
 ASSETS = os.path.join(HERE, '..', 'docs', 'apps')
-OWN = {'firefox': os.path.join(HERE, '..', 'third_party', 'firefox-icon', 'default128.png')}   # an app's own picture
+OWN = {'firefox': os.path.join(HERE, '..', 'third_party', 'firefox-icon', 'default128.png'),   # an app's own picture
+       'libreoffice': os.path.join(HERE, '..', 'third_party', 'libreoffice-icons', 'libreoffice-startcenter.png')}
 
 
 def squircle(size):

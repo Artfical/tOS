@@ -120,39 +120,49 @@ static int eth_icon_x = -100;          /* where the Ethernet icon is in the top 
 typedef struct {
     const char *id, *title, *icon;
     int kind, dock, panel;
+    const char *pkg, *cmd;       /* dock 3 apps: the package folder (/system/pkg/<pkg>, default the id) and the command that starts it (default the id) */
 } app_t;
 
 enum { PANEL_SETTINGS = 1, PANEL_ABOUT = 2 };
 
 static const app_t apps[] = {
-    { "files",       "Files",         "files",      WIN_KIND_FILEMGR,     1, 0 },
-    { "terminal",    "Terminal",      "terminal",   WIN_KIND_TERMINAL,    1, 0 },
-    { "tfire",       "tFire",         "tfire",      WIN_KIND_NATIVE,      1, 0 },
-    { "appstore",    "App Store",     "appstore",   WIN_KIND_NATIVE,      1, 0 },
-    { "notepad",     "Notepad",       "notepad",    WIN_KIND_NOTEPAD,     1, 0 },
-    { "calculator",  "Calculator",    "calculator", WIN_KIND_CALCULATOR,  1, 0 },
-    { "paint",       "Paint",         "paint",      WIN_KIND_PAINT,       1, 0 },
-    { "mediaplayer", "Music",         "media",      WIN_KIND_MEDIAPLAYER, 1, 0 },
-    { "netmon",      "Network",       "netmon",     WIN_KIND_NETMON,      1, 0 },
-    { "taskmgr",     "Activity",      "taskmgr",    WIN_KIND_TASKMGR,     1, 0 },
-    { "settings",    "System Settings", "settings", WIN_KIND_NATIVE,      1, 0 },
-    { "viewer",      "Image Viewer",  "viewer",     WIN_KIND_VIEWER,      1, 0 },
-    { "pdf",         "PDF Viewer",    "pdf",        WIN_KIND_PDFVIEWER,   0, 0 },
-    { "notes",       "Sticky Notes",  "sticky",     WIN_KIND_STICKYNOTES, 0, 0 },
-    { "clock",       "Clock",         "clock",      WIN_KIND_CLOCK,       0, 0 },
-    { "matlab",      "Material Lab",  "paint",      WIN_KIND_NATIVE,      0, 0 },
-    { "diskutil",    "Disk Utility",  "diskmgr",    WIN_KIND_DISKMGR,     0, 0 },
-    { "snake",       "Snake",         "snake",      WIN_KIND_SNAKE,       0, 0 },
-    { "2048",        "2048",          "2048",       WIN_KIND_2048,        0, 0 },
-    { "doom",        "DOOM",          "doom",       WIN_KIND_DOOM,        0, 0 },
-    { "firefox",     "Firefox",       "firefox",    WIN_KIND_NATIVE,      3, 0 },      /* (dock 3: in the Dock while it is open or installed; a Linux program window the window manager named so) */
-    { "@about",      "About tOS",     "about",      WIN_KIND_PANEL,       0, PANEL_ABOUT },
+    { "files",       "Files",         "files",      WIN_KIND_FILEMGR,     1, 0, 0, 0 },
+    { "terminal",    "Terminal",      "terminal",   WIN_KIND_TERMINAL,    1, 0, 0, 0 },
+    { "tfire",       "tFire",         "tfire",      WIN_KIND_NATIVE,      1, 0, 0, 0 },
+    { "appstore",    "App Store",     "appstore",   WIN_KIND_NATIVE,      1, 0, 0, 0 },
+    { "notepad",     "Notepad",       "notepad",    WIN_KIND_NOTEPAD,     1, 0, 0, 0 },
+    { "calculator",  "Calculator",    "calculator", WIN_KIND_CALCULATOR,  1, 0, 0, 0 },
+    { "paint",       "Paint",         "paint",      WIN_KIND_PAINT,       1, 0, 0, 0 },
+    { "mediaplayer", "Music",         "media",      WIN_KIND_MEDIAPLAYER, 1, 0, 0, 0 },
+    { "netmon",      "Network",       "netmon",     WIN_KIND_NETMON,      1, 0, 0, 0 },
+    { "taskmgr",     "Activity",      "taskmgr",    WIN_KIND_TASKMGR,     1, 0, 0, 0 },
+    { "settings",    "System Settings", "settings", WIN_KIND_NATIVE,      1, 0, 0, 0 },
+    { "viewer",      "Image Viewer",  "viewer",     WIN_KIND_VIEWER,      1, 0, 0, 0 },
+    { "pdf",         "PDF Viewer",    "pdf",        WIN_KIND_PDFVIEWER,   0, 0, 0, 0 },
+    { "notes",       "Sticky Notes",  "sticky",     WIN_KIND_STICKYNOTES, 0, 0, 0, 0 },
+    { "clock",       "Clock",         "clock",      WIN_KIND_CLOCK,       0, 0, 0, 0 },
+    { "matlab",      "Material Lab",  "paint",      WIN_KIND_NATIVE,      0, 0, 0, 0 },
+    { "diskutil",    "Disk Utility",  "diskmgr",    WIN_KIND_DISKMGR,     0, 0, 0, 0 },
+    { "snake",       "Snake",         "snake",      WIN_KIND_SNAKE,       0, 0, 0, 0 },
+    { "2048",        "2048",          "2048",       WIN_KIND_2048,        0, 0, 0, 0 },
+    { "doom",        "DOOM",          "doom",       WIN_KIND_DOOM,        0, 0, 0, 0 },
+    { "firefox",     "Firefox",       "firefox",    WIN_KIND_NATIVE,      3, 0, 0, 0 },      /* (dock 3: in the Dock while it is open or installed; a Linux program window the window manager named so) */
+    /* the LibreOffice package's programs: each has its own window class, so its own Dock icon (tools/tos-wm.c) */
+    { "libreoffice-writer",  "Writer",  "libreoffice-writer",  WIN_KIND_NATIVE, 3, 0, "libreoffice", "lowriter" },
+    { "libreoffice-calc",    "Calc",    "libreoffice-calc",    WIN_KIND_NATIVE, 3, 0, "libreoffice", "localc" },
+    { "libreoffice-impress", "Impress", "libreoffice-impress", WIN_KIND_NATIVE, 3, 0, "libreoffice", "loimpress" },
+    { "libreoffice-draw",    "Draw",    "libreoffice-draw",    WIN_KIND_NATIVE, 3, 0, "libreoffice", "lodraw" },
+    { "libreoffice-math",    "Math",    "libreoffice-math",    WIN_KIND_NATIVE, 3, 0, "libreoffice", "lomath" },
+    { "@about",      "About tOS",     "about",      WIN_KIND_PANEL,       0, PANEL_ABOUT, 0, 0 },
 };
 #define NAPPS ((int)(sizeof(apps) / sizeof(apps[0])))
 
 /* the Dock: what is being done to it (all of it described with the Dock's code below) */
 static const app_t *bounce_app;                       /* an icon that jumps while its app starts */
 static uint32_t bounce_ms;
+
+static const char *app_pkg(const app_t *a) { return a->pkg ? a->pkg : a->id; }
+static const char *app_cmd(const app_t *a) { return a->cmd ? a->cmd : a->id; }
 
 static const app_t *app_for_window(const window_t *w)
 {
@@ -275,7 +285,12 @@ void wm_gfx_native_closed(window_t *w)
 static void launch(const app_t *a)
 {
     sound_click();
-    if (!strcmp(a->id, "firefox")) wm_open_terminal_hidden("firefox");
+    if (a->dock == 3) {                                      /* a package's program: started by its command; not installed: its page in the App Store */
+        char pk[64] = "/system/pkg/";
+        strcat(pk, app_pkg(a));
+        if (uihost_exists(pk) == 2 || !strcmp(a->id, "firefox")) wm_open_terminal_hidden(app_cmd(a));
+        else wm_gfx_open_native("appstore", app_pkg(a));
+    }
     else if (a->kind == WIN_KIND_PANEL) open_panel(a->panel, a->title);
     else if (wm_gfx_open_native(a->id, 0) == 0) { }
     else wm_open_app(a->id);
@@ -1013,8 +1028,8 @@ static int dock_visible(int i)
     if (apps[i].dock == 1) return 1;
     if (apps[i].dock == 3) {                           /* an installed package's app (/system/pkg/<id>), or one that is open */
         if (drm.app == &apps[i] && drm.state == 2) return 0;
-        char pk[48] = "/system/pkg/";
-        strcat(pk, apps[i].id);
+        char pk[64] = "/system/pkg/";
+        strcat(pk, app_pkg(&apps[i]));
         return uihost_exists(pk) == 2 || app_running(&apps[i]);
     }
     return 0;
@@ -1190,7 +1205,7 @@ static void dock_poll(void)
     if (drm.state == 1) {
         int r = uihost_authorized();
         if (r > 0) {
-            if (uihost_store_start(3, drm.app->id) == 0) {              /* TPKG_OP_REMOVE */
+            if (uihost_store_start(3, app_pkg(drm.app)) == 0) {              /* TPKG_OP_REMOVE */
                 drm.state = 2;
                 dfly.app = drm.app; dfly.x = dret.x; dfly.y = dret.y; dfly.t0 = debugmon_uptime_ms();
                 dret.app = 0;
@@ -1200,8 +1215,8 @@ static void dock_poll(void)
             dirty = 1;
         } else if (r < 0) { drm.state = 0; dirty = 1; }
     } else if (drm.state == 2) {
-        char pk[48] = "/system/pkg/";
-        strcat(pk, drm.app->id);
+        char pk[64] = "/system/pkg/";
+        strcat(pk, app_pkg(drm.app));
         if (uihost_exists(pk) != 2) { drm.state = 0; dirty = 1; }
     }
 }

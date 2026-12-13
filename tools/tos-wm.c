@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/select.h>
 #include <unistd.h>
 
@@ -79,9 +80,12 @@ static void publish(Window w)
     char key[24], name[48];
     int i = 0;
     /* (Firefox's class is "firefox-default" with a profile: the name is what comes before the first dash) */
-    for (; ch.res_class[i] && ch.res_class[i] != '-' && i < 23; i++) key[i] = (char)tolower((unsigned char)ch.res_class[i]);
+    /* (LibreOffice's are "libreoffice-writer", "libreoffice-calc" and so on: each program is its own app, with its own icon, so
+     * the whole class is the key and the name is what follows "libreoffice-") */
+    int lo = !strncasecmp(ch.res_class, "libreoffice-", 12);
+    for (; ch.res_class[i] && (lo || ch.res_class[i] != '-') && i < 23; i++) key[i] = (char)tolower((unsigned char)ch.res_class[i]);
     key[i] = 0;
-    snprintf(name, sizeof(name), "%s", key);
+    snprintf(name, sizeof(name), "%s", lo && key[12] ? key + 12 : key);
     if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 32);
     char out[96];
     snprintf(out, sizeof(out), "%s\n%s\n", name, key);

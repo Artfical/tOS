@@ -86,6 +86,7 @@ static const struct { const char *name, *publisher; uint32_t top, bot; } meta[] 
     { "node24",     "OpenJS Foundation",           0x7BC36B, 0x1F5B2E },
     { "git",        "Git Project",                 0xF39B6B, 0xA32F23 },
     { "vim",        "Vim contributors",            0x5FB760, 0x16573A },
+    { "libreoffice", "The Document Foundation",       0x4FC35A, 0x0F6B1E },
     { "nano", "GNU Project", 0x78C8AA, 0x1E7864 },
     { "htop", "htop team", 0x78DC78, 0x1E823C },
     { "tmux", "tmux contributors", 0x6E788C, 0x282E42 },

@@ -258,6 +258,12 @@ APPS = [  # name, glyph, top colour, bottom colour
     ('curl',       'globe',           (90, 200, 200), (20, 110, 130)),
     ('strace',     'zap',             (250, 200, 90), (200, 120, 20)),
     ('gdb',        'cpu',             (240, 120, 120),(150, 30, 50)),
+    ('libreoffice',          'file-text', (90, 200, 120), (20, 120, 50)),
+    ('libreoffice-writer',   'file-text', (110, 160, 240), (30, 80, 190)),
+    ('libreoffice-calc',     'grid-3x3',  (110, 210, 130), (30, 140, 70)),
+    ('libreoffice-impress',  'star',      (250, 160, 110), (210, 70, 40)),
+    ('libreoffice-draw',     'pen-tool',  (250, 210, 110), (220, 150, 30)),
+    ('libreoffice-math',     'pentagon',  (200, 130, 230), (130, 50, 180)),
     ('gpio',       'cpu',             (120, 224, 130),(20, 140, 70)),
     ('trash',      'trash-2',         (200, 205, 215),(130, 136, 150)),
     ('trash_full', 'trash-2',         (200, 205, 215),(130, 136, 150)),
@@ -266,6 +272,17 @@ APPS = [  # name, glyph, top colour, bottom colour
 # drawings): third_party/whitesur-icons/svg/<name>.svg, drawn by rsvg-convert at four times the size and scaled
 # down. An app without one there keeps the icon drawn above.
 WHITESUR = os.path.join(HERE, '..', 'third_party', 'whitesur-icons', 'svg')
+
+LO_ICONS = os.path.join(HERE, '..', 'third_party', 'libreoffice-icons')
+
+def png_icon(name, size):
+    """LibreOffice's own icons (the Start Center's is the suite's): third_party/libreoffice-icons/libreoffice-<name>.png, unchanged"""
+    if not name.startswith('libreoffice'):
+        return None
+    path = os.path.join(LO_ICONS, ('libreoffice-startcenter' if name == 'libreoffice' else name) + '.png')
+    if not os.path.exists(path):
+        return None
+    return Image.open(path).convert('RGBA').resize((size, size), Image.LANCZOS)
 
 def svg_icon(name, size):
     import subprocess, io
@@ -277,8 +294,8 @@ def svg_icon(name, size):
     return Image.open(io.BytesIO(png)).convert('RGBA').resize((size, size), Image.LANCZOS)
 
 for name, glyph, c1, c2 in APPS:
-    add_image('icon48_' + name, svg_icon(name, 48) or app_icon(48, glyph, c1, c2))
-    add_image('icon20_' + name, svg_icon(name, 20) or app_icon(20, glyph, c1, c2))
+    add_image('icon48_' + name, png_icon(name, 48) or svg_icon(name, 48) or app_icon(48, glyph, c1, c2))
+    add_image('icon20_' + name, png_icon(name, 20) or svg_icon(name, 20) or app_icon(20, glyph, c1, c2))
 
 # tFire, the browser: a globe in a flame, on a deep blue to violet tile
 def tfire_icon(size):

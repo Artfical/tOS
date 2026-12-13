@@ -66,6 +66,10 @@
           "label": "Notepad, Paint and viewers"
         },
         {
+          "slug": "libreoffice",
+          "label": "LibreOffice"
+        },
+        {
           "slug": "system-apps",
           "label": "Activity, Network and Disk Utility"
         },

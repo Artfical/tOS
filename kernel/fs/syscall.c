@@ -3372,9 +3372,10 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             strcpy(info.sysname, "Linux");
             const char *hostname = auth_hostname();
             strncpy(info.nodename, hostname ? hostname : "tOS", sizeof(info.nodename) - 1);
-            /* Static glibc parses the release as a Linux kernel version and
-             * refuses startup when it is below the libc build minimum. */
-            strcpy(info.release, "3.2.0-tOS");
+            /* glibc parses the release as a Linux kernel version: a static program refuses to start below the libc build minimum,
+             * and the loader silently turns away a library whose ABI tag asks for a newer kernel (Qt 5's core library asks for
+             * 3.17.0: with a lower release it was "not found"). 3.17.0 is what tOS has the system calls of (getrandom, memfd_create). */
+            strcpy(info.release, "3.17.0-tOS");
             proc_t *up = proc_current();
             int is64 = up && up->linux_abi == 2;                     /* a 64-bit program is told it runs on x86_64 */
             strcpy(info.version, is64 ? "tOS Linux-x86_64 ABI" : "tOS Linux-i386 ABI");

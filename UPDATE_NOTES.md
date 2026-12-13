@@ -1,6 +1,10 @@
-# The Calculator can be read, and Firefox keeps site data
+# LibreOffice is in the App Store
+
+## desktop | Added
+- LibreOffice 7.3 (Writer, Calc, Impress, Draw and Math) is in the App Store under Work. Once it is installed each program has its own icon, with LibreOffice's own artwork, in the Dock and in Applications; a click starts it, and the window's title says which program it is.
+- A page about it in the docs.
 
 ## desktop | Fixed
-- The Calculator shows its digits and its result in white: they were dark grey on its dark display when the light theme was on, and could not be read.
-- Firefox's site storage (IndexedDB) works: Linux programs can now ask how much room a file system has left (`statfs` and `fstatfs`), which Firefox's storage code needs before it opens a database.
-- The `alsa-lib` plugin that lets Firefox play through the sound card loads again (it was built in a way that needed a symbol the library does not have). Firefox's sound still starts late or not at all on some runs; see Drivers in the docs.
+- Linux programs are told they run on Linux 3.17.0 (it was 3.2.0). The loader turns a library away, without saying why, when its ABI tag asks for a newer kernel, which kept Qt 5's core library (and so any Qt 5 program) from loading.
+- `rt_sigtimedwait`, which `sigwait` is made of, is there: programs that wait for a signal in a thread (media players, for one) no longer end at once.
+- An X program started from the Dock while another one is open takes its place cleanly (the `xorg` package's `tos-x` waits for the old program to end).
