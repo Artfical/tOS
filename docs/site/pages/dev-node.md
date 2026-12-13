@@ -3,13 +3,12 @@ lede: Node.js 22 and 24, and an old Node 8, run on tOS with npm. This page shows
 ---
 ## Install
 
-There are three Node packages. Each brings the commands `node`, `npm` and `npx`, so install **one** (tpkg warns you if another one already provides them):
+There are two Node packages. Each brings the commands `node`, `npm` and `npx`, so install **one** (tpkg warns you if another one already provides them):
 
 | Package | Version | Notes |
 |---|---|---|
 | `node24` | 24.x | The newest |
 | `node22` | 22.x | Long-term support |
-| `node` | 8.17 | An old version, for programs that need it |
 
 ```
 sudo tpkg install node24

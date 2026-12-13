@@ -68,7 +68,6 @@ A package is offered to your system only when its build can run it, so the list 
 | go | 1.27.3 | BSD-3-Clause | Go compiler, go command and standard library (with a ready-made build cache) |
 | rust | 1.99.1 | MIT OR Apache-2.0 | rustc, cargo, rustdoc and the standard library (needs gcc) |
 | node22 | 22.23.4 | MIT | Node.js 22 LTS |
-| node | 8.17.0-2 | MIT | Legacy Node 8 |
 | perl | 5.40.0 | Artistic/GPL | Perl 5.40 with standard modules |
 | tcltk | 8.6.16 | TCL | Tcl/Tk 8.6 |
 | tsharp | built-in | custom | T# 4.1 Lite |
