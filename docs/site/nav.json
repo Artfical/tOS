@@ -168,6 +168,10 @@
           "label": "DRM and KMS"
         },
         {
+          "slug": "dev-opengl",
+          "label": "OpenGL and EGL (Mesa)"
+        },
+        {
           "slug": "dev-sound",
           "label": "Sound"
         },

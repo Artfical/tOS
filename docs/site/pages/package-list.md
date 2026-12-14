@@ -118,6 +118,7 @@ A package is offered to your system only when its build can run it, so the list 
 | xorg | 1.19.7-8 | MIT | Xfbdev server, tos-x, X11 libs |
 | libreoffice | 7.3.7-6 | MPL-2.0 | Writer, Calc, Impress, Draw and Math |
 | vlc | 3.0.24 | GPL-2.0+ | VLC media player |
+| mesa | 23.2.1 | MIT and others | OpenGL, OpenGL ES and EGL (software renderer) |
 | tcltk | 8.6.16 | TCL | Tcl/Tk for windowed programs |
 | python3-tk | 3.14.10 | PSF-2.0 | tkinter for Python 3.14 |
 | python3.13-tk | 3.13.18 | PSF-2.0 | tkinter for Python 3.13 |

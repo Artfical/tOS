@@ -1,0 +1,30 @@
+{
+ "name": "mesa",
+ "version": "23.2.1",
+ "license": "MIT; LLVM Apache-2.0 with LLVM exceptions; and others (see licenses/)",
+ "homepage": "https://www.mesa3d.org",
+ "desc": "Mesa 23.2: software OpenGL 4.5 / OpenGL ES 3.2 and EGL (llvmpipe), for programs that draw with OpenGL; mesa-run PROGRAM runs one with it, gltest draws a triangle",
+ "min_build": 712,
+ "stage": "STAGE",
+ "depends": [
+  "xorg",
+  "xcb-libs",
+  "xlibs",
+  "busybox"
+ ],
+ "commands": {
+  "gltest": "bin/gltest",
+  "mesa-run": "bin/mesa-run",
+  "mesa-env": "bin/mesa-env",
+  "gltest-x": "bin/gltest-x"
+ },
+ "licenses": [
+  [
+   "STAGE/licenses/libgl1-mesa-dri.copyright",
+   "LICENSE"
+  ]
+ ],
+ "sources": [],
+ "notice": "Mesa 23.2.1 for tOS (revision 1)\n=============================\n\nMesa, the open source OpenGL, OpenGL ES and EGL, with its software renderer llvmpipe (it draws with the processor, using LLVM 15 to make its code), as built for Ubuntu 22.04 (the packages libgl1-mesa-dri, libegl-mesa0, libegl1, libgbm1, libgles2, libgl1, libglx-mesa0, libglapi-mesa, libllvm15 and the libraries they need; PACKAGES.txt lists them with their versions), put together so that it needs nothing outside its folder but the C library tOS already has and the X libraries of the xorg, xcb-libs and xlibs packages. Their licences are in licenses/ (the MIT licence of Mesa, the Apache-2.0 licence with the LLVM exceptions of LLVM, and the others).\nUse: mesa-run PROGRAM runs a program with it; gltest draws a triangle and says what drew it; gltest-x draws one in a window; \". mesa-env\" gives a shell the settings (EGL_PLATFORM=x11 or surfaceless picks where a program draws).\n",
+ "message": "Mesa installed: software OpenGL (llvmpipe).\n  gltest                  draws a triangle with OpenGL ES 2 and checks it\n  mesa-run PROGRAM ...    runs a program that uses OpenGL or EGL\n  gltest-x                a window with a triangle drawn by OpenGL ES 2 (through the X server)\n"
+}
