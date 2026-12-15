@@ -42,5 +42,5 @@ The touchpad support is new and has not been tried on real hardware yet (QEMU ha
 
 - Wi-Fi (no wireless driver yet; a wired card or a virtual machine's network works)
 - Intel HDA sound, and recording sound
-- 3D acceleration: drawing is done by the processor. The `mesa` package (see [OpenGL and EGL](dev-opengl)) gives programs OpenGL and EGL with Mesa's software renderer
+- 3D acceleration: the desktop is drawn by the processor. A program can use the host's graphics card through virtio-gpu with virgl (`/dev/dri/renderD128`, see [OpenGL and EGL](dev-opengl)); elsewhere Mesa's software renderer is used. The `mesa` package (see [OpenGL and EGL](dev-opengl)) gives programs OpenGL and EGL with Mesa's software renderer
 - Booting is BIOS only for now (no UEFI yet)

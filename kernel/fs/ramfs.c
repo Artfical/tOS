@@ -5,6 +5,7 @@
 #include "memory.h"
 #include "serial.h"
 #include "terminal.h"
+#include "auth.h"
 
 /* how many files and folders the root file system holds: more on a machine with the memory (a big install is tens of thousands of files) */
 static uint32_t ramfs_max_inodes = 32768;
@@ -766,6 +767,7 @@ int ramfs_vfs_symlink(const char *target, const char *path)
     if (!ino) return -1;
 
     ramfs_inode_t *n = iget(ino);
+    n->uid = auth_uid(); n->gid = auth_gid();          /* the link is the creator's (vfs_symlink sets no owner: a chmod there would follow the link) */
     int tlen = 0;
     while (target[tlen]) tlen++;
     n->data = malloc(tlen + 1);

@@ -11,6 +11,7 @@
 
 #define VG_CAP_COMMON 1
 #define VG_CAP_NOTIFY 2
+#define VG_CAP_DEVICE 4
 
 #define ST_ACK 1
 #define ST_DRIVER 2
@@ -59,7 +60,8 @@ typedef struct {
 static uint32_t flushes_async, slot_waits, cmd_errors;
 static uint64_t fence_next, fence_done;
 
-static volatile uint8_t *common, *notify_base;
+static volatile uint8_t *common, *notify_base, *device_cfg;
+static int virgl_ok;                            /* the device offers 3D (virgl) and it was accepted */
 static uint32_t notify_mult;
 static vg_queue_t ctlq, curq;
 static int ready, dead;
@@ -151,12 +153,13 @@ static void kick(vg_queue_t *q)
     *(volatile uint16_t *)(notify_base + (uint32_t)q->notify_off * notify_mult) = (uint16_t)(q == &ctlq ? 0 : 1);
 }
 
-/* a command is in q->cmd (len bytes); resp_len > 0: wait for the answer, which comes 2048 bytes in. 0 = ok */
-static int submit(vg_queue_t *q, uint32_t len, uint32_t resp_len)
+/* a command is at cmd_phys (len bytes; the queue's own page, or a buffer of the caller's); resp_len > 0: wait for the answer, which comes 2048 bytes
+ * into the queue's page. 0 = ok */
+static int submit_at(vg_queue_t *q, uint64_t cmd_phys, uint32_t len, uint32_t resp_len)
 {
     if (dead) return -1;
     volatile uint8_t *d = q->desc;
-    *(volatile uint64_t *)(d + 0) = q->cmd_phys;
+    *(volatile uint64_t *)(d + 0) = cmd_phys;
     *(volatile uint32_t *)(d + 8) = len;
     *(volatile uint16_t *)(d + 12) = resp_len ? 1 : 0;
     *(volatile uint16_t *)(d + 14) = 1;
@@ -176,9 +179,12 @@ static int submit(vg_queue_t *q, uint32_t len, uint32_t resp_len)
         if (spin > 20000000u) { dead = 1; say("virtio_gpu: the device does not answer, giving up\n"); return -1; }
         __asm__ volatile("pause");
     }
-    if (resp_len && *(uint32_t *)(q->cmd + 2048) != RESP_OK) return -1;
+    if (resp_len) { uint32_t rt = *(uint32_t *)(q->cmd + 2048); if (rt < RESP_OK || rt >= 0x1200u) return -1; }      /* 0x11xx: an answer (with data or without), 0x12xx: an error */
     return 0;
 }
+
+/* a command is in q->cmd (len bytes); resp_len > 0: wait for the answer, which comes 2048 bytes in. 0 = ok */
+static int submit(vg_queue_t *q, uint32_t len, uint32_t resp_len) { return submit_at(q, q->cmd_phys, len, resp_len); }
 
 /* a free asynchronous slot of the control queue (waits for one when all seven are with the device) */
 static int slot_get(void)
@@ -270,6 +276,66 @@ static int cmd_scanout(uint32_t res, uint32_t w, uint32_t h)
     return submit(&ctlq, 48, 24);
 }
 
+/* ---- 3D (virgl): what the host's renderer offers, and the entry points the DRM render node (virtgpu_drm.c) uses ---- */
+#define CMD_GET_CAPSET_INFO 0x0108
+#define CMD_GET_CAPSET 0x0109
+
+#define MAX_CAPSETS 4
+static uint32_t ncapsets, capset_id[MAX_CAPSETS], capset_ver[MAX_CAPSETS], capset_size[MAX_CAPSETS];
+
+static void caps_list(void)
+{
+    uint32_t n = *(volatile uint32_t *)(device_cfg + 12);
+    uint32_t *c = (uint32_t *)ctlq.cmd, *r = (uint32_t *)(ctlq.cmd + 2048);
+    sayn("virtio_gpu: 3D offered by the host, capsets ", n);
+    for (uint32_t i = 0; i < n && ncapsets < MAX_CAPSETS; i++) {
+        hdr(ctlq.cmd, CMD_GET_CAPSET_INFO);
+        c[6] = i; c[7] = 0;
+        if (submit(&ctlq, 32, 40) != 0) { say("virtio_gpu: a capset's info was refused\n"); break; }
+        capset_id[ncapsets] = r[6]; capset_ver[ncapsets] = r[7]; capset_size[ncapsets] = r[8];
+        sayn("  capset ", r[6]); sayn("    max size ", r[8]);
+        ncapsets++;
+    }
+}
+
+int virtio_gpu_3d(void) { return ready && !dead && virgl_ok && ncapsets > 0; }
+
+/* the ids of the host's capability sets as a bit mask (bit n: id n), 0 = none */
+uint32_t virtio_gpu_capset_mask(void)
+{
+    uint32_t m = 0;
+    for (uint32_t i = 0; i < ncapsets; i++) if (capset_id[i] < 32) m |= 1u << capset_id[i];
+    return m;
+}
+
+/* a capability set (what the host's renderer can do) into out: the bytes copied, or a negative error (-1: no such set) */
+int virtio_gpu_capset(uint32_t id, void *out, uint32_t max)
+{
+    uint32_t i;
+    for (i = 0; i < ncapsets; i++) if (capset_id[i] == id) break;
+    if (i == ncapsets || !virtio_gpu_3d()) return -1;
+    uint32_t *c = (uint32_t *)ctlq.cmd;
+    hdr(ctlq.cmd, CMD_GET_CAPSET);
+    c[6] = id; c[7] = capset_ver[i];
+    if (submit(&ctlq, 32, 24 + capset_size[i] > 2040 ? 2040 : 24 + capset_size[i]) != 0) return -1;
+    uint32_t n = capset_size[i];
+    if (n > max) n = max;
+    if (n > 2040 - 24) n = 2040 - 24;
+    memcpy(out, ctlq.cmd + 2048 + 24, n);
+    return (int)n;
+}
+
+/* a command the caller has made in memory of its own (cmd: contiguous kernel memory, len bytes) goes to the device, and its answer (resp_len bytes,
+ * at most 2000) comes back in resp. 0 = the host accepted it */
+int virtio_gpu_command(const void *cmd, uint32_t len, void *resp, uint32_t resp_len)
+{
+    if (!virtio_gpu_3d() || resp_len > 2000) return -1;
+    virtio_gpu_wait_idle();
+    int r = submit_at(&ctlq, V2P(cmd), len, resp_len ? resp_len : 24);
+    if (resp && resp_len) memcpy(resp, ctlq.cmd + 2048, resp_len);
+    return r;
+}
+
 int virtio_gpu_init(void)
 {
     return 0;
@@ -289,11 +355,12 @@ int virtio_gpu_attach(const pci_device_t *p)
     for (int guard = 0; cp && guard < 48; guard++) {
         uint32_t w0 = pci_read_config(p->bus, p->device, p->func, cp);
         uint8_t id = w0 & 0xFF, next = (w0 >> 8) & 0xFF, type = (w0 >> 24) & 0xFF;
-        if (id == 0x09 && (type == VG_CAP_COMMON || type == VG_CAP_NOTIFY)) {
+        if (id == 0x09 && (type == VG_CAP_COMMON || type == VG_CAP_NOTIFY || type == VG_CAP_DEVICE)) {
             int bar = pci_read_config(p->bus, p->device, p->func, (uint8_t)(cp + 4)) & 0xFF;
             uint32_t off = pci_read_config(p->bus, p->device, p->func, (uint8_t)(cp + 8));
             uint32_t len = pci_read_config(p->bus, p->device, p->func, (uint8_t)(cp + 12));
             if (type == VG_CAP_COMMON) common = map_bar(p, bar, off, len);
+            else if (type == VG_CAP_DEVICE) device_cfg = map_bar(p, bar, off, len);
             else {
                 notify_mult = pci_read_config(p->bus, p->device, p->func, (uint8_t)(cp + 16));
                 notify_base = map_bar(p, bar, off, len);
@@ -307,8 +374,10 @@ int virtio_gpu_attach(const pci_device_t *p)
     for (int i = 0; i < 1000 && C8(20); i++) __asm__ volatile("pause");
     C8(20) = ST_ACK;
     C8(20) = ST_ACK | ST_DRIVER;
-    C32(8) = 1; C32(12) = 1;                                           /* VIRTIO_F_VERSION_1 (bit 32): the only feature */
-    C32(8) = 0; C32(12) = 0;
+    C32(8) = 1; C32(12) = 1;                                           /* VIRTIO_F_VERSION_1 (bit 32) */
+    C32(0) = 0;
+    virgl_ok = (C32(4) & 1u) != 0 && device_cfg != 0;                  /* VIRTIO_GPU_F_VIRGL (bit 0): 3D, when the host has it */
+    C32(8) = 0; C32(12) = virgl_ok ? 1u : 0;
     C8(20) = ST_ACK | ST_DRIVER | ST_FEATURES_OK;
     if (!(C8(20) & ST_FEATURES_OK)) { say("virtio_gpu: the device refused the features\n"); return -1; }
     if (queue_setup(&ctlq, 0) != 0 || queue_setup(&curq, 1) != 0) { say("virtio_gpu: queues\n"); return -1; }
@@ -320,6 +389,7 @@ int virtio_gpu_attach(const pci_device_t *p)
     memset(backing, 0, (size_t)MAX_PIXELS * 4);
     ready = 1;
     say("virtio_gpu: 2D display ready (modern virtio)\n");
+    if (virgl_ok) caps_list();
     return 0;
 }
 

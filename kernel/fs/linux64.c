@@ -9,6 +9,8 @@
 #include "scheduler.h"
 #include "paging.h"
 #include "fbwin.h"
+#include "virtio_gpu.h"
+#include "virtgpu_drm.h"
 #include "memory.h"
 #include "string.h"
 #include "vfs.h"
@@ -540,6 +542,15 @@ static uint64_t sys_mmap(uint64_t addr, uint64_t len, uint32_t prot, uint32_t fl
         if (!start) return (uint64_t)-ENOMEM;
     }
     if (vma_insert(p, start, start + size, prot) != 0) return (uint64_t)-ENOMEM;
+    if (path && !strcmp(path, "/dev/dri/renderD128")) {      /* a virtio-gpu resource (VIRTGPU_MAP's offset): its pages, which the host reads and writes too */
+        if (!virtio_gpu_3d()) { vma_remove(p, start, start + size); return (uint64_t)-ENODEV; }
+        for (uint64_t va = start; va < start + size; va += PAGE_SIZE) {
+            uint32_t phys = virtgpu_drm_page(off + (va - start));
+            if (!phys || page_ref_inc(phys) != 0) { vma_remove(p, start, start + size); return (uint64_t)-EINVAL; }
+            if (paging_map_in(p->pgdir, va, phys, pte_flags(prot | PROT_WRITE) | PTE_SHARED) != 0) { free_physical_page(phys); vma_remove(p, start, start + size); return (uint64_t)-ENOMEM; }
+        }
+        return start;
+    }
     if (path && !strcmp(path, "/dev/dri/card0")) {          /* a dumb buffer (MAP_DUMB's offset): its pages, shared with the window that shows it */
         if (!fbwin_active()) { vma_remove(p, start, start + size); return (uint64_t)-ENODEV; }
         for (uint64_t va = start; va < start + size; va += PAGE_SIZE) {

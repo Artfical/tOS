@@ -47,4 +47,5 @@ A program asks EGL for a display (`eglGetPlatformDisplay`), a configuration, a s
 
 - It is software rendering: the processor does what a graphics card would do, so a heavy scene is slow, most of all on a small virtual machine. The desktop itself does not use it.
 - The programs of this page were tried with EGL. GLX (`glxgears` and the like) needs an X server with the GLX extension, which tOS's Xfbdev does not have; programs that can use EGL should.
-- OpenGL through the graphics card of a virtual machine (virgl) is planned; see [Drivers](drivers).
+- OpenGL through the graphics card of the host (virgl) works for programs that draw with EGL on GBM: start QEMU with `-device virtio-vga-gl -display egl-headless,rendernode=...` (or any display with OpenGL), and `gltest-gpu` draws a triangle on the host's graphics card (`GL_RENDERER virgl`). It uses the render node `/dev/dri/renderD128` and the PCI description Mesa looks for under `/sys` (vendor and device ids, which tOS makes up for the card). Without that card the node says "no such device" and programs use llvmpipe, as before.
+- The desktop and X programs do not use the card yet; only a program that opens the render node itself does.

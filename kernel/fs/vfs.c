@@ -506,6 +506,7 @@ int vfs_stat(const char *path, vfs_entry_t *entry)
     char abs[VFS_NAME_LEN];
     abspath_into(path, abs);
     int rc = vfs_stat_abs(abs, entry);
+    if (rc == 0 && !strcmp(abs, "/dev/dri/renderD128")) { entry->mode = 0x2000u | (entry->mode & 07777u); entry->size = (226u << 8) | 128u; }   /* a character device, DRM's 226,128: GBM and libdrm check */
     if (rc != 0 && pty_node(abs, entry)) return 0;
     if (rc != 0 && procfs_is(abs) && procfs_stat(abs, entry) == 0) return 0;
     char alias[VFS_NAME_LEN];
@@ -548,9 +549,8 @@ int vfs_symlink(const char *target, const char *path)
     mount_t *m = resolve_mount(abs);
     if (!m || !m->ops || !m->ops->symlink) return -1;
     if (!may_change_dir(m, abs)) return -1;
-    int rc = m->ops->symlink(m->private_data, target, strip_mount(abs, m));
-    if (rc == 0) own_new(m, abs, 0);
-    return rc;
+    /* no own_new here: it chmods by path, and following the new link would chmod its target instead of the link */
+    return m->ops->symlink(m->private_data, target, strip_mount(abs, m));
 }
 
 int vfs_readlink(const char *path, char *buf, uint32_t size)

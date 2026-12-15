@@ -34,6 +34,8 @@
 #include "pty.h"
 #include "procfs.h"
 #include "fbwin.h"
+#include "virtio_gpu.h"
+#include "virtgpu_drm.h"
 #include "cmos.h"
 #include "csprng.h"
 #include "gdt.h"
@@ -794,17 +796,58 @@ static void write_cpu_files(void)
         if (!fsbridge_exists(files[i]) && fsbridge_create(files[i]) == 0) fsbridge_write(files[i], "0\n", 2, 0);
 }
 
+static void write_dri_files(void)
+{
+    /* the virtio-gpu the host gave us, as the PCI device it is in sysfs: Mesa's loader and libdrm take the vendor
+     * and device ids out of /sys/dev/char/226:128/device, and libdrm the PCI slot (0000:00:02.0) out of the end of
+     * that path, to tell which driver the card takes */
+    static const char *const dirs[] = {
+        "/sys",
+        "/sys/class", "/sys/class/drm", "/sys/dev", "/sys/dev/char", "/sys/bus", "/sys/bus/pci", "/sys/bus/pci/devices",
+        "/sys/devices", "/sys/devices/pci0000:00", "/sys/devices/pci0000:00/0000:00:02.0",
+        "/sys/devices/pci0000:00/0000:00:02.0/drm", "/sys/devices/pci0000:00/0000:00:02.0/drm/renderD128", 0
+    };
+    static const struct { const char *path, *body; } files[] = {
+        { "/sys/devices/pci0000:00/0000:00:02.0/vendor", "0x1af4\n" },            /* Red Hat virtio */
+        { "/sys/devices/pci0000:00/0000:00:02.0/device", "0x1050\n" },            /* virtio-vga-gl */
+        { "/sys/devices/pci0000:00/0000:00:02.0/subsystem_vendor", "0x1af4\n" },
+        { "/sys/devices/pci0000:00/0000:00:02.0/subsystem_device", "0x1050\n" },
+        { "/sys/devices/pci0000:00/0000:00:02.0/class", "0x030000\n" },
+        { "/sys/devices/pci0000:00/0000:00:02.0/modalias", "pci:v00001AF4d00001050sv00001AF4sd00001050bc03sc00i00\n" },
+        { "/sys/devices/pci0000:00/0000:00:02.0/uevent", "PCI_SLOT_NAME=0000:00:02.0\nPCI_ID=1AF4:1050\nPCI_CLASS=30000\nPCI_SUBSYS_VENDOR_ID=1af4\nPCI_SUBSYS_ID=1050\nDRIVER=virtio_gpu\nMODALIAS=pci:v00001AF4d00001050sv00001AF4sd00001050bc03sc00i00\n" },
+        { "/sys/devices/pci0000:00/0000:00:02.0/drm/renderD128/dev", "226:128\n" },
+        { 0, 0 }
+    };
+    for (int i = 0; dirs[i]; i++) {
+        if (!fsbridge_exists(dirs[i])) fsbridge_mkdir(dirs[i]);
+        vfs_chmod(dirs[i], 0755);          /* a program (not the system that made these) reads them */
+    }
+    for (int i = 0; files[i].path; i++) {
+        if (!fsbridge_exists(files[i].path) && fsbridge_create(files[i].path) == 0) fsbridge_write(files[i].path, files[i].body, (uint32_t)strlen(files[i].body), 0);
+        vfs_chmod(files[i].path, 0444);
+    }
+    /* libdrm tells a PCI card by the "subsystem" link's target ending in /pci */
+    if (!fsbridge_exists("/sys/devices/pci0000:00/0000:00:02.0/subsystem")) vfs_symlink("../../../bus/pci", "/sys/devices/pci0000:00/0000:00:02.0/subsystem");
+    if (!fsbridge_exists("/sys/devices/pci0000:00/0000:00:02.0/drm/renderD128/device")) vfs_symlink("../../", "/sys/devices/pci0000:00/0000:00:02.0/drm/renderD128/device");
+    /* the two other doors libdrm and Mesa's loader come through: /sys/dev/char/<major>:<minor> and the PCI bus list */
+    if (!fsbridge_exists("/sys/class/drm/renderD128")) vfs_symlink("../../devices/pci0000:00/0000:00:02.0/drm/renderD128", "/sys/class/drm/renderD128");
+    if (!fsbridge_exists("/sys/dev/char/226:128")) vfs_symlink("../../devices/pci0000:00/0000:00:02.0/drm/renderD128", "/sys/dev/char/226:128");
+    if (!fsbridge_exists("/sys/bus/pci/devices/0000:00:02.0")) vfs_symlink("../../../devices/pci0000:00/0000:00:02.0", "/sys/bus/pci/devices/0000:00:02.0");
+}
+
 static int etc_special(const char *path)
 {
     int which = !strncmp(path, "/sys/devices/system/cpu", 23) ? 1 :
                 (!strcmp(path, "/etc/resolv.conf") || !strcmp(path, "/etc/hosts")) ? 2 :
-                (!strcmp(path, "/etc/passwd") || !strcmp(path, "/etc/group")) ? 3 : 0;
+                (!strcmp(path, "/etc/passwd") || !strcmp(path, "/etc/group")) ? 3 :
+                (!strncmp(path, "/sys/class/drm/", 15) || !strncmp(path, "/sys/dev/char/", 14) || !strncmp(path, "/sys/bus/pci/", 13) || !strncmp(path, "/sys/devices/pci0000:00/", 23)) ? 4 : 0;
     if (!which) return 0;
     auth_saved_t saved;                     /* the system makes these, whoever asked (a normal user may not write /etc) */
     auth_become(0, 0, &saved);
     if (which == 1) write_cpu_files();
     else if (which == 2) write_net_files();
-    else write_account_files();
+    else if (which == 3) write_account_files();
+    else write_dri_files();
     auth_restore(&saved);
     return 1;
 }
@@ -1156,6 +1199,7 @@ static int lx_devkind(proc_t *p, int fd)
     if (path[0] != '/' || path[1] != 'd') return 0;
     if (!strcmp(path, "/dev/fb0")) return 1;
     if (!strcmp(path, "/dev/dri/card0")) return 5;
+    if (!strcmp(path, "/dev/dri/renderD128")) return 7;
     if (!strcmp(path, "/dev/input/event0")) return 2;
     if (!strcmp(path, "/dev/input/event1")) return 4;
     if (!strcmp(path, "/dev/dsp")) return 6;
@@ -1387,6 +1431,10 @@ static uint32_t linux_ioctl(int fd, uint32_t req, uint64_t arg)
         int dk = lx_devkind(p, fd);
         if (dk == 6) {                           /* /dev/dsp: OSS ioctls. Only 16-bit stereo 48000 Hz is played: that is what they all say. */
             int r = dsp_ioctl(req, arg);
+            if (r != 1) return (uint32_t)r;
+        }
+        else if (dk == 7) {                      /* /dev/dri/renderD128: the virtio-gpu render node (virgl) */
+            int r = virtgpu_drm_ioctl(req, arg, user_wr_ok);
             if (r != 1) return (uint32_t)r;
         }
         else if (dk) {                           /* /dev/fb0, /dev/input/event0 */
@@ -2109,6 +2157,8 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
         if (!audio_available()) audio_init();
         if (!audio_stream_available()) return (uint32_t)-ENODEV;
     }
+
+    if (!strcmp(path, "/dev/dri/renderD128") && !virtio_gpu_3d()) return (uint32_t)-ENODEV;      /* no virtio-gpu with 3D here */
 
     /* /dev/fb0 and /dev/input/event0: a window of the desktop that the program draws in and gets input from */
     if (!strcmp(path, "/dev/fb0") || !strcmp(path, "/dev/dri/card0") || !strcmp(path, "/dev/input/event0") || !strcmp(path, "/dev/input/event1")) {
@@ -3133,6 +3183,7 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
                     return (uint32_t)-ENOENT;
                 }
             }
+            etc_special((const char *)(uintptr_t)path_ptr);   /* a program's first touch of /sys/... may be this readlink */
             int n = vfs_readlink((const char *)(uintptr_t)path_ptr, (char *)(uintptr_t)buf_ptr, size);
             if (n >= 0) return (uint32_t)n;
             return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-EINVAL;
@@ -3678,6 +3729,7 @@ void syscall_proc_cleanup(struct proc *p)
         }
     }
     syscall_locks_release(p->pid);                       /* its file locks go with it */
+    virtgpu_drm_release(p->pid);                         /* and its resources and context on the virtio-gpu */
     linux64_mm_free(p);
     for (int i = 0; i < PROC_MAX_FDS; i++) {
         proc_fd_close(p, i);

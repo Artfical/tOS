@@ -161,6 +161,8 @@ void sysdirs_setup(int have_disk)
     if (!vfs_exists("/dev/fb0")) fsbridge_create("/dev/fb0");                            /* the nodes of a Linux program's window (fbwin.c) */
     if (!vfs_exists("/dev/dri/card0")) fsbridge_create("/dev/dri/card0");              /* DRM/KMS with dumb buffers over the window (fbwin.c) */
     vfs_chmod("/dev/dri/card0", 0666);
+    if (!vfs_exists("/dev/dri/renderD128")) fsbridge_create("/dev/dri/renderD128");    /* the render node of a virtio-gpu with 3D (virtgpu_drm.c); opening it says ENODEV where there is none */
+    vfs_chmod("/dev/dri/renderD128", 0666);
     if (!vfs_exists("/dev/input/event0")) fsbridge_create("/dev/input/event0");
     if (!vfs_exists("/dev/input/event1")) fsbridge_create("/dev/input/event1");
     if (!vfs_exists("/dev/dsp")) fsbridge_create("/dev/dsp");                            /* sound: 16-bit stereo 48000 Hz frames (OSS style), played by the AC97 card */
