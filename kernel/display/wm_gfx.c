@@ -85,6 +85,7 @@ static uint8_t prev_btn;
 static int cur_x = -100, cur_y = -100;    /* where the cursor is drawn on screen */
 static int hw_cursor;                     /* the display has its own pointer: it is moved, not drawn */
 static int dirty = 1;
+static uint32_t win_dirty;     /* the windows (a bit per windows[] slot) whose contents changed, when that alone changed: only the top one is redrawn on its own */
 static int session;     /* 0 the desktop, 1 tOS Recovery (no dock, no apps but its own), 2 the login window */
 static int clock_x = -1000, clock_w;
 static uint32_t last_frame_ms;
@@ -708,24 +709,56 @@ static uint32_t surface_sum(window_t *w)
     return s;
 }
 
-static void draw_cells(window_t *w, int x0, int y0)
+/* What each row of a terminal window showed when it was last drawn (a hash of its cells): when only some rows differ, only those are drawn again. */
+static uint32_t term_rs[MAX_WINDOWS][TERM_MAXH + 2];
+static struct { int ok, cols, rows; uint8_t bg0; } term_rsm[MAX_WINDOWS];
+
+static const uint16_t *cell_line(window_t *w, int row)
 {
-    int cols = w->w0, rows = w->h0 - 1;
+    int rows = w->h0 - 1;
     int vo = w->surface.view_offset;
     int newest = w->surface.cur_row;
     if (newest >= w->surface.rows) newest = w->surface.rows - 1;
     int overflow = newest - (rows - 1);
     if (overflow < 0) overflow = 0;
-    for (int row = 0; row < rows; row++) {
-        int idx = overflow + row - vo;
-        const uint16_t *line = 0;
-        if (idx >= 0 && idx < w->surface.rows) line = &w->surface.cells[idx * TERM_MAXW];
-        else if (idx < 0) line = terminal_scrollback_row(&w->surface, -idx);
+    int idx = overflow + row - vo;
+    if (idx >= 0 && idx < w->surface.rows) return &w->surface.cells[idx * TERM_MAXW];
+    if (idx < 0) return terminal_scrollback_row(&w->surface, -idx);
+    return 0;
+}
+
+static uint32_t row_sum(window_t *w, int row, int cols)
+{
+    const uint16_t *line = cell_line(w, row);
+    uint32_t h = 2166136261u;
+    for (int col = 0; col < cols; col++) {
+        uint16_t cell = line ? line[col] : (uint16_t)(' ' | (VGA_LIGHT_GREY << 8));
+        h = (h ^ cell) * 16777619u;
+    }
+    return h;
+}
+
+static void draw_cell_rows(window_t *w, int x0, int y0, int r0, int r1)
+{
+    int cols = w->w0;
+    for (int row = r0; row < r1; row++) {
+        const uint16_t *line = cell_line(w, row);
         for (int col = 0; col < cols; col++) {
             uint16_t cell = line ? line[col] : (uint16_t)(' ' | (VGA_LIGHT_GREY << 8));
             uint8_t attr = (uint8_t)(cell >> 8);
             gfx_cell(&bs, x0 + col * CW, y0 + row * CH, (uint8_t)cell, pal[attr & 15], pal[(attr >> 4) & 15]);
         }
+    }
+}
+
+static void draw_cells(window_t *w, int x0, int y0)
+{
+    int cols = w->w0, rows = w->h0 - 1;
+    draw_cell_rows(w, x0, y0, 0, rows);
+    int wi = (int)(w - windows);
+    if (wi >= 0 && wi < MAX_WINDOWS && rows >= 0 && rows <= TERM_MAXH) {
+        for (int r = 0; r < rows; r++) term_rs[wi][r] = row_sum(w, r, cols);
+        term_rsm[wi].ok = 1; term_rsm[wi].cols = cols; term_rsm[wi].rows = rows; term_rsm[wi].bg0 = (uint8_t)(w->surface.cells[0] >> 8);
     }
 }
 
@@ -2346,6 +2379,33 @@ static void poll_volumes(void)
 }
 
 /* the wallpaper, the desktop's icons and the windows of one Space: all but the Dock and the top bar */
+/* The top window's place as it was before the top window was drawn (what is under it): when only the contents of that window change, the place is put
+ * back and the window drawn again, and the rest of the picture (the wallpaper, the windows under it, the bars) stays as it is. */
+#define SNAP_M 44                                    /* the shadow reaches 40 px beyond a window */
+static struct { uint32_t *px; size_t cap; int ok, armed, win, x0, y0, x1, y1, session, space, gx, gy, gw, gh; uint32_t token; } snap;
+static uint32_t present_token;                       /* counts every picture sent to the screen: a snapshot is good only if nothing else was shown since */
+
+static void snap_take(int wi)
+{
+    window_t *w = &windows[wi];
+    int x0 = w->gx - SNAP_M, y0 = w->gy - SNAP_M, x1 = w->gx + w->gw + SNAP_M, y1 = w->gy + w->gh + SNAP_M;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > SW) x1 = SW;
+    if (y1 > SH) y1 = SH;
+    if (x1 <= x0 || y1 <= y0) return;
+    size_t need = (size_t)(x1 - x0) * (size_t)(y1 - y0) * 4;
+    if (need > snap.cap) {
+        free(snap.px);
+        snap.px = malloc(need);
+        snap.cap = snap.px ? need : 0;
+        if (!snap.px) return;
+    }
+    for (int y = y0; y < y1; y++) memcpy(snap.px + (size_t)(y - y0) * (x1 - x0), back + (size_t)y * SW + x0, (size_t)(x1 - x0) * 4);
+    snap.ok = 1; snap.win = wi; snap.x0 = x0; snap.y0 = y0; snap.x1 = x1; snap.y1 = y1;
+    snap.session = session; snap.space = cur_space; snap.gx = w->gx; snap.gy = w->gy; snap.gw = w->gw; snap.gh = w->gh;
+}
+
 static void compose_desk_windows(int sp)
 {
     int order[MAX_WINDOWS], n = 0;
@@ -2355,8 +2415,13 @@ static void compose_desk_windows(int sp)
         while (j >= 0 && windows[order[j]].z > windows[k].z) { order[j + 1] = order[j]; j--; }
         order[j + 1] = k;
     }
-    for (int i = 0; i < n; i++) if (!windows[order[i]].pinned) draw_window_g(&windows[order[i]]);
-    for (int i = 0; i < n; i++) if (windows[order[i]].pinned) draw_window_g(&windows[order[i]]);
+    int seq[MAX_WINDOWS], m = 0;                     /* the order they are drawn in: the others, then the pinned */
+    for (int i = 0; i < n; i++) if (!windows[order[i]].pinned) seq[m++] = order[i];
+    for (int i = 0; i < n; i++) if (windows[order[i]].pinned) seq[m++] = order[i];
+    for (int i = 0; i < m; i++) {
+        if (i == m - 1 && snap.armed) snap_take(seq[i]);
+        draw_window_g(&windows[seq[i]]);
+    }
 }
 
 static void compose_desk(int sp)
@@ -2370,13 +2435,16 @@ uint64_t prof_wall, prof_wins, prof_chrome;                             /* what 
 
 static void compose(void)
 {
+    snap.ok = 0;
     if (session == 2) { draw_login(); return; }
     if (launcher_open) { draw_launcher(); return; }
     uint64_t t0 = tsc_read();
     draw_wallpaper();
     if (session == 0) draw_desktop_disks();
     uint64_t t1 = tsc_read();
+    snap.armed = 1;
     compose_desk_windows(cur_space);
+    snap.armed = 0;
     uint64_t t2 = tsc_read();
     if (session == 0) draw_dock();
     draw_topbar();
@@ -2427,8 +2495,14 @@ static uint32_t prof_frames, prof_t0;
 static int shown_w, shown_h;
 static void present_invalidate(void) { shown_w = 0; }
 
+static int present_y0, present_y1;                                        /* rows a partial frame changed (y1 > y0), or 0: all */
+
 static void present(void)
 {
+    present_token++;
+    int ry0 = 0, ry1 = SH;
+    if (present_y1 > present_y0) { ry0 = present_y0; ry1 = present_y1; if (ry0 < 0) ry0 = 0; if (ry1 > SH) ry1 = SH; }
+    present_y0 = present_y1 = 0;
     if (!shown || shown_w != SW || shown_h != SH) {                       /* the first frame, or another size: all of it */
         free(shown);
         shown = malloc((size_t)SW * SH * 4);
@@ -2442,7 +2516,7 @@ static void present(void)
     }
     cursor_erase();                                                       /* the pointer's old place gets the picture back */
     int y0 = SH, y1 = -1;
-    for (int y = 0; y < SH; y++) {
+    for (int y = ry0; y < ry1; y++) {
         uint32_t *sp = shown + (size_t)y * SW;
         const uint32_t *bp = back + (size_t)y * SW;
         if (memcmp(sp, bp, (size_t)SW * 4) == 0) continue;
@@ -4212,6 +4286,65 @@ static void press(int x, int y)
     }
 }
 
+/* Only the contents of the top window changed (a terminal printed, an app's clock ticked): the place under it goes back and it is drawn again. 1 = done.
+ * It is done only when nothing else could have changed: no menu or panel is open, the bars and the Dock are out of reach of what the window's contents
+ * change (the glass of the bars looks 30 px beyond itself), and nothing else was shown since the picture the snapshot was taken of. */
+#define GLASS_REACH 32
+static uint32_t pt_why[8];                                                         /* why a picture was not made of one window (counted for the log) */
+static int partial_try(uint32_t wd)
+{
+    if (!snap.ok) { pt_why[1]++; return 0; }
+    if (snap.token != present_token) { pt_why[2]++; return 0; }
+    if (snap.session != session || snap.space != cur_space) { pt_why[3]++; return 0; }
+    if (wd != (1u << snap.win)) { pt_why[4]++; return 0; }
+    window_t *w = &windows[snap.win];
+    if (!w->open || w->minimized || w->anim > 0 || w->space != cur_space) { pt_why[5]++; return 0; }
+    if (w->gx != snap.gx || w->gy != snap.gy || w->gw != snap.gw || w->gh != snap.gh) { pt_why[5]++; return 0; }
+    if (menu_which || launcher_open || sheet.active || fdrag.active || (snap_zone && drag_win) || drag_win || at.active || spot.active ||
+        cc_is_open() || shot.active || notify_center_is_open()) { pt_why[6]++; return 0; }
+    int ix0 = w->gx - GLASS_REACH, iy0 = w->gy - GLASS_REACH, ix1 = w->gx + w->gw + GLASS_REACH, iy1 = w->gy + w->gh + GLASS_REACH;
+    if (iy0 < TOPBAR_H) { pt_why[7]++; return 0; }                                 /* the top bar's glass */
+    if (ix1 > SW - 460 && iy0 < 480 && notify_banner_showing()) { pt_why[7]++; return 0; }       /* banners (the Control Center is shut: tested above) */
+    if (session == 0 && hover_dock >= 0) { pt_why[7]++; return 0; }               /* an icon's label and its swelling reach up over the window */
+    if (session == 0 && iy1 > dock_y - 8 && ix1 > dock_x - 40 && ix0 < dock_x + dock_w + 40) { pt_why[7]++; return 0; }     /* the Dock's glass */
+    /* a terminal's window: of its contents only the rows whose cells changed (they are opaque, the bars and edges stay) */
+    int wi = (int)(w - windows);
+    if (w->kind != WIN_KIND_PANEL && w->kind != WIN_KIND_NATIVE && term_rsm[wi].ok && term_rsm[wi].cols == w->w0 && term_rsm[wi].rows == w->h0 - 1 &&
+        term_rsm[wi].rows <= TERM_MAXH && term_rsm[wi].bg0 == (uint8_t)(w->surface.cells[0] >> 8) &&
+        !(w->kind == WIN_KIND_TERMINAL && (w->surface.scrollback_count > 0 || w->surface.view_offset > 0))) {
+        int rows = term_rsm[wi].rows, cols = term_rsm[wi].cols, changed[TERM_MAXH + 2], nc = 0;
+        int cy0 = w->gy + TITLE_H + CPAD_Y;
+        for (int r = 0; r < rows; r++) if (row_sum(w, r, cols) != term_rs[wi][r]) changed[nc++] = r;
+        int near_edge = 0;
+        for (int k = 0; k < nc; k++) if (cy0 + (changed[k] + 1) * CH > w->gy + w->gh - RADIUS - 3) near_edge = 1;
+        if (!near_edge) {
+            uint32_t bg = pal[(term_rsm[wi].bg0 >> 4) & 15];
+            int ylo = SH, yhi = 0;
+            for (int k = 0; k < nc; k++) {
+                int r = changed[k], ry = cy0 + r * CH;
+                gfx_clip(&bs, w->gx + 3, ry, w->gw - 6, CH);
+                gfx_fill(&bs, w->gx + 3, ry, w->gw - 6, CH, bg);
+                draw_cell_rows(w, w->gx + CPAD_X, cy0, r, r + 1);
+                gfx_unclip(&bs);
+                term_rs[wi][r] = row_sum(w, r, cols);
+                if (ry < ylo) ylo = ry;
+                if (ry + CH > yhi) yhi = ry + CH;
+            }
+            if (nc) { present_y0 = ylo; present_y1 = yhi; } else { present_y0 = 0; present_y1 = 1; }
+            return 1;
+        }
+    }
+    int sw = snap.x1 - snap.x0;
+    for (int y = snap.y0; y < snap.y1; y++) memcpy(back + (size_t)y * SW + snap.x0, snap.px + (size_t)(y - snap.y0) * sw, (size_t)sw * 4);
+    draw_window_g(w);
+    present_y0 = snap.y0; present_y1 = snap.y1;
+    return 1;
+}
+
+static uint64_t prof_partial_cyc;
+static uint32_t prof_partial_n, heal_ms;
+static int healing;
+
 void wm_gfx_tick(void)
 {
     /* another program (DOOM, a graphics .t program, vgatest) has the display: stay out of its
@@ -4448,8 +4581,8 @@ void wm_gfx_tick(void)
         window_t *w = &windows[i];
         if (!w->open || w->kind != WIN_KIND_NATIVE || !w->native) continue;
         uiapp_t *ap = w->native;
-        if (!w->minimized && ap->cls->tick && ap->cls->tick(ap)) dirty = 1;
-        if (ap->dirty) { ap->dirty = 0; if (!w->minimized) dirty = 1; }
+        if (!w->minimized && ap->cls->tick && ap->cls->tick(ap)) win_dirty |= 1u << i;
+        if (ap->dirty) { ap->dirty = 0; if (!w->minimized) win_dirty |= 1u << i; }
     }
 
     /* hover states that change the picture */
@@ -4471,7 +4604,7 @@ void wm_gfx_tick(void)
         window_t *w = &windows[i];
         if (!w->open || w->minimized || w->kind == WIN_KIND_PANEL || w->kind == WIN_KIND_NATIVE) continue;
         uint32_t s = surface_sum(w);
-        if (s != w->g_sum) { w->g_sum = s; dirty = 1; }
+        if (s != w->g_sum) { w->g_sum = s; win_dirty |= 1u << i; }
     }
 
     if (notify_tick()) dirty = 1;
@@ -4488,14 +4621,40 @@ void wm_gfx_tick(void)
 
     uint32_t now = debugmon_uptime_ms();
     static uint32_t frame_gap = 16;
-    if (dirty && now - last_frame_ms >= frame_gap) {
+    /* after pictures made of one window only, a whole one a little later: whatever the short way left out shows up here, and the check says if any did */
+    if (heal_ms && now >= heal_ms && !dirty && !win_dirty) { dirty = 1; healing = 1; }
+    if ((dirty || win_dirty) && now - last_frame_ms >= frame_gap) {
         last_frame_ms = now;
-        dirty = 0;
+        uint32_t wd = dirty ? 0 : win_dirty;
+        dirty = 0; win_dirty = 0;
         uint64_t c0 = tsc_read();
-        compose();
+        int part = wd ? partial_try(wd) : 0;
+        if (!wd) pt_why[0]++;
+        if (!part) {
+#ifdef TOS_GFX_VERIFY
+            static uint32_t *chk;
+            if (healing && !chk) chk = malloc((size_t)SW * SH * 4);
+            if (healing && chk) memcpy(chk, back, (size_t)SW * SH * 4);
+#endif
+            compose();
+#ifdef TOS_GFX_VERIFY
+            if (healing && chk) {
+                int nd = 0, fx = -1, fy = -1;
+                for (int i = 0; i < SW * SH; i++) if (chk[i] != back[i]) { if (!nd) { fx = i % SW; fy = i / SW; } nd++; }
+                char l[120] = "gfx: heal check, pixels that differ: ";
+                ui_num(l + strlen(l), nd); strcat(l, " first at "); ui_num(l + strlen(l), fx); strcat(l, ","); ui_num(l + strlen(l), fy); strcat(l, "\n");
+                klog_write(l);
+            }
+#endif
+            heal_ms = 0; healing = 0;
+        } else {
+            heal_ms = now + 800;
+        }
         uint64_t c1 = tsc_read();
         present();
+        if (snap.ok) snap.token = present_token;
         uint64_t c2 = tsc_read();
+        if (part) { prof_partial_cyc += c1 - c0; prof_partial_n++; }
         prof_compose += c1 - c0; prof_present += c2 - c1; prof_frames++;
         uint32_t took = debugmon_uptime_ms() - now;
         /* frames are 16 ms apart (60 per second); a frame that took longer is followed at once by the next. Only while a Linux program (an X
@@ -4504,7 +4663,7 @@ void wm_gfx_tick(void)
         if (now - prof_t0 >= 2000) {                                       /* what a frame costs, in the log every two seconds while the desktop is drawing */
             uint64_t per_us = (uint64_t)debugmon_get_tsc_per_ms() / 1000;
             if (per_us && prof_frames) {
-                char l[200] = "gfx: "; 
+                char l[300] = "gfx: "; 
                 ui_num(l + strlen(l), (int64_t)prof_frames); strcat(l, " frames, compose ");
                 ui_num(l + strlen(l), (int64_t)(prof_compose / per_us / prof_frames)); strcat(l, " us, present ");
                 ui_num(l + strlen(l), (int64_t)(prof_present / per_us / prof_frames)); strcat(l, " us, of compose the glass ");
@@ -4512,12 +4671,20 @@ void wm_gfx_tick(void)
                 ui_num(l + strlen(l), (int64_t)(ds_glass_blur_cycles / per_us / prof_frames)); strcat(l, " us), wallpaper ");
                 ui_num(l + strlen(l), (int64_t)(prof_wall / per_us / prof_frames)); strcat(l, " us, windows ");
                 ui_num(l + strlen(l), (int64_t)(prof_wins / per_us / prof_frames)); strcat(l, " us, dock and bars ");
-                ui_num(l + strlen(l), (int64_t)(prof_chrome / per_us / prof_frames)); strcat(l, " us\n");
+                ui_num(l + strlen(l), (int64_t)(prof_chrome / per_us / prof_frames)); strcat(l, " us, of the frames ");
+                ui_num(l + strlen(l), (int64_t)prof_partial_n); strcat(l, " were one window, ");
+                ui_num(l + strlen(l), prof_partial_n ? (int64_t)(prof_partial_cyc / per_us / prof_partial_n) : 0); strcat(l, " us each\n");
                 klog_write(l);
+#ifdef TOS_GFX_VERIFY                                                           /* with -DTOS_GFX_VERIFY in CFLAGS the build also checks its short ways (the heal check) and tells why a picture was not made of one window */
+                                char w2[160] = "gfx: not one window: other ";
+                for (int i = 0; i < 8; i++) { ui_num(w2 + strlen(w2), pt_why[i]); strcat(w2, i < 7 ? " " : "\n"); }
+                klog_write(w2);   /* other, no snapshot, token, session, dirty windows, window, panel, zone */
+#endif
             }
             prof_compose = prof_present = 0; prof_frames = 0; prof_t0 = now;
             ds_glass_cycles = ds_glass_blur_cycles = 0;
             prof_wall = prof_wins = prof_chrome = 0;
+            prof_partial_cyc = 0; prof_partial_n = 0;
         }
     } else if (moved) {
         int ox = cur_x, oy = cur_y;

@@ -22,6 +22,7 @@ int  notify_result(int id);
 int  notify_dnd(void);
 void notify_set_dnd(int on);
 int  notify_center_is_open(void);
+int  notify_banner_showing(void);                                      /* 1 = a banner is on the screen */
 void notify_center_toggle(void);
 
 /* the window manager's side: draws on its back buffer, routes clicks, animates */

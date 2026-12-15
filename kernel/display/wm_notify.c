@@ -99,6 +99,7 @@ void notify_set_dnd(int on)
     if (dnd) for (int i = 0; i < NMAX; i++) ns[i].banner = 0;
 }
 int notify_center_is_open(void) { return center_open; }
+int notify_banner_showing(void) { for (int i = 0; i < NMAX; i++) if (ns[i].used && ns[i].banner) return 1; return 0; }   /* a banner is on the screen (or sliding in) */
 void notify_center_toggle(void)
 {
     center_open = !center_open;
