@@ -110,6 +110,8 @@ The desktop is drawn by the processor (there is no 3D acceleration), up to 60 fr
 | QEMU `-vga virtio` (virtio-gpu) | A 2D display of its own: changed rectangles are sent to the host, and the pointer is moved by the host |
 | VMware SVGA II, VirtualBox VMSVGA | A framebuffer with updates; the pointer is the display's own when the device has one (not yet tried on real VMware or VirtualBox) |
 
+When only the contents of the top window change (a terminal printing, an app's clock ticking) only that window is drawn again, and in a terminal only the rows whose characters changed, with its scroll bar. When only the Dock or the top bar change (the pointer moving over the Dock, an icon swelling or bouncing) only the two bands of the screen they draw in are drawn again. Anything else (a menu, a panel, a window moving, a notification) draws the whole picture as before, and a whole picture is drawn a little after each short one to make sure nothing was left out. A terminal frame costs about 0.2 ms this way instead of 20 to 40 ms in QEMU without acceleration.
+
 The log (`dmesg`) shows `gfx:` lines every two seconds while the desktop draws, with what a frame costs.
 
 ## Next

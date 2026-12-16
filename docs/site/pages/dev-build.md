@@ -18,6 +18,7 @@ GNU make 4.4 is in the `make` package (and comes with `gcc`). Run `make` in a fo
 ```
 
 - `make VAR=value` overrides a variable, for example `make CC=gcc CFLAGS=-O2`.
+- A kernel built with `-DTOS_GFX_VERIFY` in `CFLAGS` checks the desktop's short ways of drawing: after each pause it draws a whole picture and the log says how many pixels differ from what the short ways made (`gfx: heal check`), and why a picture was not made the short way (`gfx: not one window`).
 - `make install DESTDIR=/tmp/stage` installs into a staging folder instead of the real one.
 
 ## CMake and Ninja
