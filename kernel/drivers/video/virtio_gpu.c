@@ -217,6 +217,25 @@ static void slot_push(int s, uint32_t len, int do_kick)
     if (do_kick) kick(&ctlq);
 }
 
+/* the same, for a command in a buffer of the caller's (kept until the device has answered): the answer is read in the slot */
+static void slot_push_ext(int s, uint64_t cmd_phys, uint32_t len, int do_kick)
+{
+    volatile uint8_t *d = ctlq.desc + 32 * s;
+    uint64_t resp = ctlq.cmd_phys + (uint64_t)s * SLOT_BYTES + SLOT_RESP;
+    *(volatile uint64_t *)(d + 0) = cmd_phys;
+    *(volatile uint32_t *)(d + 8) = len;
+    *(volatile uint16_t *)(d + 12) = 1;
+    *(volatile uint16_t *)(d + 14) = (uint16_t)(2 * s + 1);
+    *(volatile uint64_t *)(d + 16) = resp;
+    *(volatile uint32_t *)(d + 24) = 24;
+    *(volatile uint16_t *)(d + 28) = 2;
+    *(volatile uint16_t *)(d + 30) = 0;
+    memset(ctlq.cmd + s * SLOT_BYTES + SLOT_RESP, 0, 24);
+    ctlq.busy |= (uint8_t)(1u << s);
+    push(&ctlq, (uint16_t)(2 * s));
+    if (do_kick) kick(&ctlq);
+}
+
 static void hdr(uint8_t *b, uint32_t type)
 {
     memset(b, 0, sizeof(vg_hdr_t));
@@ -327,6 +346,28 @@ int virtio_gpu_capset(uint32_t id, void *out, uint32_t max)
 
 /* a command the caller has made in memory of its own (cmd: contiguous kernel memory, len bytes) goes to the device, and its answer (resp_len bytes,
  * at most 2000) comes back in resp. 0 = the host accepted it */
+/* Commands that are not waited for (the drawing of a frame and its flush: the desktop goes on while the host works): a slot is taken (1..7, or -1), the caller
+ * fills a buffer of its own for that slot and sends it; the buffer stays good until the next command that waits (those wait for all of these first). */
+int virtio_gpu_async_slot(void)
+{
+    if (!virtio_gpu_3d()) return -1;
+    return slot_get();
+}
+void virtio_gpu_async_send(int slot, const void *cmd, uint32_t len) { if (slot >= 1 && slot < NSLOTS && !dead) slot_push_ext(slot, V2P(cmd), len, 0); }
+void virtio_gpu_flush_resource(uint32_t res, int x, int y, int w, int h)      /* a resource of 3D (the render target a program or the kernel draws on and shows) */
+{
+    if (!virtio_gpu_3d()) return;
+    int s = slot_get();
+    if (s < 0) return;
+    uint32_t *c = (uint32_t *)(ctlq.cmd + s * SLOT_BYTES);
+    hdr((uint8_t *)c, CMD_FLUSH);
+    ((vg_hdr_t *)c)->flags = 1;
+    ((vg_hdr_t *)c)->fence = ++fence_next;
+    c[6] = (uint32_t)x; c[7] = (uint32_t)y; c[8] = (uint32_t)w; c[9] = (uint32_t)h; c[10] = res; c[11] = 0;
+    slot_push(s, 48, 1);
+    flushes_async++;
+}
+
 int virtio_gpu_command(const void *cmd, uint32_t len, void *resp, uint32_t resp_len)
 {
     if (!virtio_gpu_3d() || resp_len > 2000) return -1;

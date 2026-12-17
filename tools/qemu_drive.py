@@ -131,13 +131,13 @@ class Drive:
         """from the first boot to the desktop: Recovery, Try tOS in Live Environment, Start"""
         if not self.wait_serial(serial, 'session: recovery'):
             return False
-        self.sleep(8)
-        self.move(640, 425); self.click(); self.sleep(1.5)
-        self.move(995, 640); self.click(); self.sleep(1.5)
-        for _ in range(8):                      # (the Start page takes a moment to come: click until the desktop is there)
-            self.sleep(4)
+        self.sleep(10)
+        for x, y, wait in ((640, 425, 2.0), (995, 640, 2.0), (280, 596, 1.0), (995, 640, 2.0)):    # the choices of Recovery, then Start
+            self.move(x, y); self.click(); self.sleep(wait)
+        for _ in range(12):                     # (the Start page takes a moment to come: click until the desktop is there)
+            self.sleep(5)
             self.click()
-            if self.wait_serial(serial, 'session: desktop', 25):
+            if self.wait_serial(serial, 'session: desktop', 40):
                 return True
         return False
 

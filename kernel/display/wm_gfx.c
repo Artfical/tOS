@@ -1,4 +1,6 @@
 #include "wm.h"
+#include "vgl.h"
+#include "virtio_gpu.h"
 #include "wm_internal.h"
 #include "gfx.h"
 #include "bochs.h"
@@ -85,6 +87,7 @@ static uint8_t prev_btn;
 static int cur_x = -100, cur_y = -100;    /* where the cursor is drawn on screen */
 static int hw_cursor;                     /* the display has its own pointer: it is moved, not drawn */
 static int dirty = 1;
+static int drag_dirty;          /* the window in the hand moved and nothing else changed */
 static int chrome_dirty;        /* only the Dock or the bars changed (hover, the Dock swelling, a bounce): the windows under them are as they were */
 static uint32_t win_dirty;     /* the windows (a bit per windows[] slot) whose contents changed, when that alone changed: only the top one is redrawn on its own */
 static int session;     /* 0 the desktop, 1 tOS Recovery (no dock, no apps but its own), 2 the login window */
@@ -2423,6 +2426,24 @@ static void snap_take(int wi)
     snap.session = session; snap.space = cur_space; snap.gx = w->gx; snap.gy = w->gy; snap.gw = w->gw; snap.gh = w->gh;
 }
 
+/* While a window is dragged: the whole screen as it is under that window (the wallpaper, the windows below it). With it the picture can be put together
+ * on the host's graphics card from layers: this screen, the window, and the bars. */
+static struct { uint32_t *px; size_t cap; int ok, win, session, space, x0, y0, x1, y1; uint32_t token; } fsnap;
+
+static void fsnap_take(int wi)
+{
+    size_t need = (size_t)SW * SH * 4;
+    if (need > fsnap.cap) {
+        free(fsnap.px);
+        fsnap.px = malloc(need);
+        fsnap.cap = fsnap.px ? need : 0;
+        if (!fsnap.px) return;
+    }
+    memcpy(fsnap.px, back, need);
+    fsnap.ok = 1; fsnap.win = wi; fsnap.session = session; fsnap.space = cur_space;
+    fsnap.x0 = snap.x0; fsnap.y0 = snap.y0; fsnap.x1 = snap.x1; fsnap.y1 = snap.y1;      /* where the window is (with its shadow) */
+}
+
 static void compose_desk_windows(int sp)
 {
     int order[MAX_WINDOWS], n = 0;
@@ -2436,7 +2457,7 @@ static void compose_desk_windows(int sp)
     for (int i = 0; i < n; i++) if (!windows[order[i]].pinned) seq[m++] = order[i];
     for (int i = 0; i < n; i++) if (windows[order[i]].pinned) seq[m++] = order[i];
     for (int i = 0; i < m; i++) {
-        if (i == m - 1 && snap.armed) snap_take(seq[i]);
+        if (i == m - 1 && snap.armed) { snap_take(seq[i]); if (snap.ok && drag_win == &windows[seq[i]]) fsnap_take(seq[i]); }
         draw_window_g(&windows[seq[i]]);
     }
 }
@@ -2485,7 +2506,7 @@ static void draw_chrome(void)
 
 static void compose(void)
 {
-    snap.ok = 0; csnap.ok = 0;
+    snap.ok = 0; csnap.ok = 0; fsnap.ok = 0;
     if (session == 2) { draw_login(); return; }
     if (launcher_open) { draw_launcher(); return; }
     uint64_t t0 = tsc_read();
@@ -4341,11 +4362,12 @@ static void press(int x, int y)
  * change (the glass of the bars looks 30 px beyond itself), and nothing else was shown since the picture the snapshot was taken of. */
 #define GLASS_REACH 32
 /* nothing is open over the windows: no menu, panel, sheet, drag, switcher, Spotlight, Control Center, screenshot frame or banner */
-static int overlays_idle(void)
+static int overlays_idle_d(void)                                                  /* (a window may be in the hand) */
 {
-    return !(menu_which || launcher_open || sheet.active || fdrag.active || (snap_zone && drag_win) || drag_win || at.active || spot.active ||
+    return !(menu_which || launcher_open || sheet.active || fdrag.active || snap_zone || at.active || spot.active ||
              cc_is_open() || shot.active || notify_center_is_open() || notify_banner_showing());
 }
+static int overlays_idle(void) { return overlays_idle_d() && !drag_win; }
 static int last_simple;                                                           /* the last picture had nothing over the windows but the Dock and the top bar */
 
 /* Only the Dock or the top bar changed (the pointer on the Dock, an icon swelling or bouncing): the two bands they draw in go back to what they were
@@ -4371,6 +4393,109 @@ static int px_far(uint32_t a, uint32_t b)
     return 0;
 }
 #endif
+/* A window is dragged: the picture is put together on the host's graphics card from three layers made once, when the drag begins (the screen under the window,
+ * the window with its shadow, the bars), and each frame only says where the window is. When the drag is over (or anything else changes) a whole picture is
+ * drawn the usual way and the 2D screen is shown again. The layers are made from the pictures the processor drew: the window and the bars are
+ * transparent where they only darken what is under them (a shadow) and where they are not there at all. */
+static struct { int active, leaving, win, tbase, tchr, twin, rx0, ry0, rw, rh, gx0, gy0; } gd;
+static int gd_off;                                                                 /* the card refused something: no more tries */
+static uint64_t gd_cyc, gd_set;                                                    /* what the frames of a drag on the card cost, and the set-up */
+static uint32_t gd_n;
+
+static uint32_t layer_px(uint32_t base, uint32_t fin)
+{
+    if (((base ^ fin) & 0xffffff) == 0) return 0;                                   /* nothing there */
+    int a = 0;
+    for (int sh = 0; sh < 24; sh += 8) {
+        int b = (int)(base >> sh & 255), f = (int)(fin >> sh & 255);
+        if (f > b) return 0xff000000u | (fin & 0xffffff);                           /* lighter than what is under: opaque */
+        if (b > 0) { int d = (b - f) * 255 / b; if (d > a) a = d; }
+    }
+    for (int sh = 0; sh < 24; sh += 8) {                                            /* a black of that alpha over the base would make this? */
+        int b = (int)(base >> sh & 255), f = (int)(fin >> sh & 255), e = b * (255 - a) / 255;
+        if (f - e > 3 || e - f > 3) return 0xff000000u | (fin & 0xffffff);
+    }
+    return (uint32_t)a << 24;
+}
+
+static int in_round(int x, int y, int w, int h, int r)                             /* a point of the w x h box inside its rounded corners */
+{
+    int cx = x < r ? r : x >= w - r ? w - r : -1, cy = y < r ? r : y >= h - r ? h - r : -1;
+    if (cx < 0 || cy < 0) return 1;
+    int dx = 2 * x + 1 - 2 * cx, dy = 2 * y + 1 - 2 * cy;
+    return dx * dx + dy * dy <= 4 * r * r;
+}
+
+static void gdrag_free(void)
+{
+    if (gd.tbase) vgl_tex_free(gd.tbase);
+    if (gd.tchr) vgl_tex_free(gd.tchr);
+    if (gd.twin) vgl_tex_free(gd.twin);
+    gd.tbase = gd.tchr = gd.twin = 0;
+}
+
+static int gdrag_frame(window_t *w)
+{
+    vgl_begin();
+    vgl_quad(gd.tbase, 0, 0, SW, SH, 0, 0, SW, SH, 255, 0);
+    vgl_quad(gd.twin, gd.rx0 + (w->gx - gd.gx0), gd.ry0 + (w->gy - gd.gy0), gd.rw, gd.rh, 0, 0, gd.rw, gd.rh, 255, 1);
+    vgl_quad(gd.tchr, 0, 0, SW, SH, 0, 0, SW, SH, 255, 1);
+    return vgl_show();
+}
+
+/* the layers are made and the first frame is shown: 1 = the card has the screen now */
+static int gdrag_start(void)
+{
+    if (gd_off || !virtio_gpu_3d() || !fsnap.ok || fsnap.token != present_token || fsnap.session != session || fsnap.space != cur_space) return 0;
+    if (!csnap.ok || csnap.token != present_token || csnap.session != session) return 0;
+    window_t *w = drag_win;
+    if (!w || w != &windows[fsnap.win] || !w->open || w->minimized || w->anim > 0 || w->space != cur_space) return 0;
+    if (!last_simple || !overlays_idle_d() || hover_dock >= 0) return 0;
+    int lim = session == 0 ? dock_y - 8 : SH;
+    if (fsnap.y0 < TOPBAR_H || fsnap.y1 > lim) return 0;                          /* the window's rows are clear of the bars' */
+    if (vgl_open(SW, SH) != 0) { gd_off = 1; return 0; }
+    uint32_t *bp = 0, *cp = 0, *tp = 0;
+    int rw = fsnap.x1 - fsnap.x0, rh = fsnap.y1 - fsnap.y0;
+    gd.tbase = vgl_tex_new(SW, SH, &bp);
+    gd.tchr = vgl_tex_new(SW, SH, &cp);
+    gd.twin = vgl_tex_new(rw, rh, &tp);
+    if (!gd.tbase || !gd.tchr || !gd.twin) { gdrag_free(); gd_off = 1; return 0; }
+    memcpy(bp, fsnap.px, (size_t)SW * SH * 4);
+    memset(cp, 0, (size_t)SW * SH * 4);
+    for (int y = 0; y < csnap.y_top; y++)                                            /* the bars: what they changed of the picture under them */
+        for (int x = 0; x < SW; x++) cp[(size_t)y * SW + x] = layer_px(csnap.px[(size_t)y * SW + x], back[(size_t)y * SW + x]);
+    for (int y = csnap.y_dock; y < SH; y++)
+        for (int x = 0; x < SW; x++) cp[(size_t)y * SW + x] = layer_px(csnap.px[(size_t)(csnap.y_top + y - csnap.y_dock) * SW + x], back[(size_t)y * SW + x]);
+    for (int y = 0; y < rh; y++)                                                     /* the window: opaque inside, its shadow outside */
+        for (int x = 0; x < rw; x++) {
+            int px = fsnap.x0 + x, py = fsnap.y0 + y, ix = px - w->gx, iy = py - w->gy;
+            uint32_t fin = back[(size_t)py * SW + px];
+            if (ix >= 0 && iy >= 0 && ix < w->gw && iy < w->gh && in_round(ix, iy, w->gw, w->gh, RADIUS)) tp[(size_t)y * rw + x] = 0xff000000u | (fin & 0xffffff);
+            else tp[(size_t)y * rw + x] = layer_px(fsnap.px[(size_t)py * SW + px], fin);
+        }
+    int bad = vgl_tex_up(gd.tbase, 0, 0, SW, SH) | vgl_tex_up(gd.twin, 0, 0, rw, rh) |
+              vgl_tex_up(gd.tchr, 0, 0, SW, csnap.y_top) | (csnap.y_dock < SH ? vgl_tex_up(gd.tchr, 0, csnap.y_dock, SW, SH - csnap.y_dock) : 0);
+    gd.rx0 = fsnap.x0; gd.ry0 = fsnap.y0; gd.rw = rw; gd.rh = rh; gd.gx0 = w->gx; gd.gy0 = w->gy; gd.win = fsnap.win;
+    if (bad || gdrag_frame(w) != 0) { gdrag_free(); vgl_hide(); gd_off = 1; return 0; }
+    gd.active = 1; gd.leaving = 0; gd_n = 1; gd_cyc = 0;
+    return 1;
+}
+
+/* a whole picture was drawn and sent: the 2D screen is shown again and the layers given up */
+static void gdrag_leave(void)
+{
+    uint64_t per_us = (uint64_t)debugmon_get_tsc_per_ms() / 1000;
+    if (per_us && gd_n) {
+        char l[120] = "gfx: a drag on the card: ";
+        ui_num(l + strlen(l), gd_n); strcat(l, " frames, set-up "); ui_num(l + strlen(l), (int64_t)(gd_set / per_us)); strcat(l, " us, then ");
+        ui_num(l + strlen(l), gd_n > 1 ? (int64_t)(gd_cyc / per_us / (gd_n - 1)) : 0); strcat(l, " us a frame\n");
+        klog_write(l);
+    }
+    vgl_hide();
+    gdrag_free();
+    gd.active = gd.leaving = 0;
+}
+
 static uint32_t pt_why[8];                                                         /* why a picture was not made of one window (counted for the log) */
 static int partial_try(uint32_t wd)
 {
@@ -4533,7 +4658,7 @@ void wm_gfx_tick(void)
             clamp_window(drag_win);
             int z = session != 0 ? 0 : mx <= 3 ? 1 : mx >= SW - 4 ? 2 : my <= TOPBAR_H + 2 ? 3 : 0;
             if (z != snap_zone) { snap_zone = z; dirty = 1; }
-            if (moved) dirty = 1;
+            if (moved) drag_dirty = 1;
         } else { int z = snap_zone; window_t *dw = drag_win; snap_zone = 0; drag_win = 0; if (z) snap_apply(dw, z); }
     } else if (resize_win) {
         if ((btn & 1) && resize_win->kind == WIN_KIND_NATIVE) {
@@ -4711,16 +4836,23 @@ void wm_gfx_tick(void)
     static uint32_t frame_gap = 16;
     /* after pictures made of one window only, a whole one a little later: whatever the short way left out shows up here, and the check says if any did */
     if (heal_ms && now >= heal_ms && !dirty && !win_dirty && !chrome_dirty) { dirty = 1; healing = 1; }
-    if ((dirty || win_dirty || chrome_dirty) && now - last_frame_ms >= frame_gap) {
+    if (gd.active && (dirty || win_dirty || chrome_dirty || !drag_win || !overlays_idle_d() || hover_dock >= 0)) { gd.leaving = 1; dirty = 1; }
+    if ((dirty || win_dirty || chrome_dirty || drag_dirty) && now - last_frame_ms >= frame_gap) {
         last_frame_ms = now;
-        uint32_t wd = dirty ? 0 : win_dirty;
-        int co = !dirty && !win_dirty && chrome_dirty;
-        dirty = 0; win_dirty = 0; chrome_dirty = 0;
+        uint32_t wd = dirty || drag_dirty ? 0 : win_dirty;
+        int co = !dirty && !win_dirty && !drag_dirty && chrome_dirty;
+        int dg = !dirty && !win_dirty && !chrome_dirty && drag_dirty && !gd.leaving;
+        dirty = 0; win_dirty = 0; chrome_dirty = 0; drag_dirty = 0;
         uint64_t c0 = tsc_read();
-        int part = co ? chrome_try() : wd ? partial_try(wd) : 0;
-        if (!wd && !co) pt_why[0]++;
+        int gpu = 0;
+        if (dg && drag_win) {                                              /* a window in the hand: its place on the card's picture, or the picture is put on the card */
+            if (gd.active) { uint64_t g0 = tsc_read(); gpu = gdrag_frame(drag_win) == 0; if (!gpu) { gd.leaving = 1; dirty = 1; gd_off = 1; } else { gd_n++; gd_cyc += tsc_read() - g0; } }
+            else { uint64_t g0 = tsc_read(); gpu = gdrag_start(); gd_set = tsc_read() - g0; }
+        }
+        int part = gpu ? 1 : co ? chrome_try() : wd ? partial_try(wd) : 0;
+        if (!wd && !co && !dg) pt_why[0]++;
 #ifdef TOS_GFX_VERIFY
-        if (part && co) {                                                  /* the short way's picture against a whole one, at once (the whole one is thrown away) */
+        if (part && co && !gpu) {                                          /* the short way's picture against a whole one, at once (the whole one is thrown away) */
             static uint32_t *ref;
             if (!ref) ref = malloc((size_t)SW * SH * 4);
             if (ref) {
@@ -4772,10 +4904,14 @@ void wm_gfx_tick(void)
             heal_ms = now + 800;
         }
         uint64_t c1 = tsc_read();
-        present();
+        if (!gpu) {
+            present();
+            if (gd.active) gdrag_leave();                                   /* the whole picture is on the 2D screen: show that */
+        }
         if (snap.ok) snap.token = present_token;
         if (csnap.ok) csnap.token = present_token;
-        last_simple = overlays_idle();
+        if (fsnap.ok) fsnap.token = present_token;
+        if (!gpu) last_simple = overlays_idle_d();
         uint64_t c2 = tsc_read();
         if (part) { prof_partial_cyc += c1 - c0; prof_partial_n++; }
         prof_compose += c1 - c0; prof_present += c2 - c1; prof_frames++;
