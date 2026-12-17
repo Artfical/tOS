@@ -112,6 +112,8 @@ The desktop is drawn by the processor (there is no 3D acceleration), up to 60 fr
 
 When only the contents of the top window change (a terminal printing, an app's clock ticking) only that window is drawn again, and in a terminal only the rows whose characters changed, with its scroll bar. When only the Dock or the top bar change (the pointer moving over the Dock, an icon swelling or bouncing) only the two bands of the screen they draw in are drawn again. Anything else (a menu, a panel, a window moving, a notification) draws the whole picture as before, and a whole picture is drawn a little after each short one to make sure nothing was left out. A terminal frame costs about 0.2 ms this way instead of 20 to 40 ms in QEMU without acceleration.
 
+On a virtual machine whose host gives the display 3D (QEMU `-device virtio-vga-gl`) a window that is dragged is put on the screen by the host's graphics card: when the drag begins three pictures are made (the screen under the window, the window with its shadow, the bars) and sent to the card once, and each frame of the drag only says where the window is. A frame of the drag costs the processor about 0.05 ms instead of 80 to 100 ms in QEMU without acceleration; when the drag ends a whole picture is drawn the usual way. Other displays, and real machines, draw a dragged window the usual way.
+
 The log (`dmesg`) shows `gfx:` lines every two seconds while the desktop draws, with what a frame costs.
 
 ## Next
