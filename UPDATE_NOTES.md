@@ -1,4 +1,7 @@
-# Linux programs: shared program pages, and the /proc folders that browsers look at
+# Geany in the App Store, shared program pages, and the /proc folders that browsers look at
+
+## packages | Added
+- `geany` 2.1: a fast, light editor for text and code with syntax colours, tabs, search, a symbol list and a Build menu, in a window of its own (GTK 3). In the App Store under Developer, with its own icon in the Dock; a page about it in the docs.
 
 ## kernel | Improved
 - A program file of 8 MB or more (a browser, an editor made with Electron) is read once: the processes that run it, and the helper processes it starts again from the same file, map the same pages, and a page that is written to gets a copy of its own on the first write. A 224 MB program that was copied whole for each helper process no longer runs the memory out.

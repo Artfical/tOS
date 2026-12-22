@@ -35,7 +35,7 @@ GLYPH = {  # icon key -> (lucide glyph, top colour, bottom colour), as in tools/
     'jq': ('list', (150, 160, 230), (60, 70, 160)), 'sqlite': ('database', (110, 190, 240), (30, 90, 170)),
     'ssh': ('lock', (110, 120, 130), (40, 46, 56)), 'wget': ('download', (180, 190, 205), (90, 100, 120)),
     'curl': ('globe', (90, 200, 200), (20, 110, 130)), 'strace': ('zap', (250, 200, 90), (200, 120, 20)),
-    'gdb': ('cpu', (240, 120, 120), (150, 30, 50)), }
+    'gdb': ('cpu', (240, 120, 120), (150, 30, 50)), 'geany': ('file-pen', (110, 200, 235), (30, 100, 160)), }
 META = {   # who makes what, and the colours of an app's featured card: as in tOS's App Store (kernel/display/apps/appstore.c)
     'firefox': ('Mozilla', '#FF8A3D', '#6C2BD9'), 'wine': ('WineHQ', '#C2506B', '#4E1330'), 'gcc': ('GNU Project', '#6C8BD0', '#1B2F66'),
     'python3.13': ('Python Software Foundation', '#4C9BE8', '#1B3F8F'), 'node24': ('OpenJS Foundation', '#7BC36B', '#1F5B2E'),
@@ -53,13 +53,15 @@ META = {   # who makes what, and the colours of an app's featured card: as in tO
     'curl': ('Daniel Stenberg', '#5AC8C8', '#146E82'),
     'strace': ('strace contributors', '#FAC85A', '#C87814'),
     'gdb': ('GNU Project', '#F07878', '#961E32'),
+    'geany': ('Geany contributors', '#6EC8EC', '#1F5F94'),
 }
 NAV = [('Discover', 'star', '/'), ('Create', 'pen-tool', '/create/'), ('Work', 'plane', '/work/'), ('Play', 'rocket', '/play/'),
        ('Develop', 'square-terminal', '/develop/'), ('Categories', 'layout-grid', '/categories/')]
 ASSETS = os.path.join(HERE, '..', 'docs', 'apps')
 OWN = {'firefox': os.path.join(HERE, '..', 'third_party', 'firefox-icon', 'default128.png'),   # an app's own picture
        'libreoffice': os.path.join(HERE, '..', 'third_party', 'libreoffice-icons', 'libreoffice-startcenter.png'),
-       'vlc': os.path.join(HERE, '..', 'third_party', 'vlc-icon', 'vlc.png')}
+       'vlc': os.path.join(HERE, '..', 'third_party', 'vlc-icon', 'vlc.png'),
+       'geany': os.path.join(HERE, '..', 'third_party', 'geany-icon', 'geany.png')}
 
 
 def squircle(size):

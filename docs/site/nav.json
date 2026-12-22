@@ -74,6 +74,10 @@
           "label": "VLC media player"
         },
         {
+          "slug": "geany",
+          "label": "Geany"
+        },
+        {
           "slug": "system-apps",
           "label": "Activity, Network and Disk Utility"
         },

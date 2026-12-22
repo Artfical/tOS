@@ -265,6 +265,7 @@ APPS = [  # name, glyph, top colour, bottom colour
     ('libreoffice-draw',     'pen-tool',  (250, 210, 110), (220, 150, 30)),
     ('libreoffice-math',     'pentagon',  (200, 130, 230), (130, 50, 180)),
     ('vlc',        'play',            (250, 170, 80),  (220, 100, 20)),
+    ('geany',      'file-pen',        (110, 200, 235), (30, 100, 160)),
     ('gpio',       'cpu',             (120, 224, 130),(20, 140, 70)),
     ('trash',      'trash-2',         (200, 205, 215),(130, 136, 150)),
     ('trash_full', 'trash-2',         (200, 205, 215),(130, 136, 150)),
@@ -277,9 +278,9 @@ WHITESUR = os.path.join(HERE, '..', 'third_party', 'whitesur-icons', 'svg')
 LO_ICONS = os.path.join(HERE, '..', 'third_party', 'libreoffice-icons')
 
 def png_icon(name, size):
-    """LibreOffice's own icons (the Start Center's is the suite's): third_party/libreoffice-icons/libreoffice-<name>.png, and VLC's cone: third_party/vlc-icon/vlc.png, unchanged"""
-    if name == 'vlc':
-        path = os.path.join(HERE, '..', 'third_party', 'vlc-icon', 'vlc.png')
+    """LibreOffice's own icons (the Start Center's is the suite's): third_party/libreoffice-icons/libreoffice-<name>.png, and VLC's cone and the Geany G: third_party/vlc-icon/vlc.png, third_party/geany-icon/geany.png, unchanged"""
+    if name in ('vlc', 'geany'):
+        path = os.path.join(HERE, '..', 'third_party', name + '-icon', name + '.png')
     elif not name.startswith('libreoffice'):
         return None
     else:

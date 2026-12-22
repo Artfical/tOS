@@ -97,6 +97,7 @@ A package is offered to your system only when its build can run it, so the list 
 | curl | 8.23.0 | MIT | Data transfer |
 | vim | 9.2.1254 | Vim | Vi IMproved editor |
 | nano | 9.3 | GPL-3.0+ | Friendly editor |
+| geany | 2.1 | GPL-2.0+ | Editor for text and code, in a window of its own (GTK 3) |
 | tmux | 3.8 | ISC | Terminal multiplexer |
 | htop | 3.5.3 | GPL-2.0 | Process viewer |
 | ripgrep | 15.2.0 | MIT | Fast search (rg) |
