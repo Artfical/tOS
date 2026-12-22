@@ -11,6 +11,8 @@ icon: terminal
 | Shared memory | **`memfd_create`**: an anonymous file you can `ftruncate` and map in several processes, and pass to another process with `SCM_RIGHTS` |
 | Events | `epoll`, `poll`, `eventfd`, **`timerfd`** (one-shot and periodic), **`inotify`** (the descriptor works; it never reports a change), `pipe2`, `socketpair` |
 | Shared memory (System V) | **`shmget`, `shmat`, `shmdt`, `shmctl`**: segments shared between processes (what MIT-SHM, used by cairo and the X server, needs) |
+| Processes in `/proc` | `/proc/self/task` (a folder for each thread: its link count is 2 plus the threads, as a browser counts them to know that it is alone), `/proc/PID/task/TID/...` (the program's own files seen as that thread), `/proc/self/fd/N` (what an open descriptor stands for), and `execve("/proc/self/exe")` (a browser starts its helper processes this way) |
+| Big programs | The whole pages of a program file of 8 MB or more are kept once and shared by the processes that run it (a browser started again for each helper process takes the memory of one); a page that is written to gets its own copy |
 | Not provided | `signalfd` (answers "function not implemented") |
 | Files | `/proc` (`self/maps`, `status`, `cpuinfo`, `meminfo`, `sys/kernel/random/uuid` ...), `/dev/null`, `/dev/zero`, `/dev/urandom`, `/dev/random` (also for `stat`), `flock`, `fcntl` locks, `fallocate` |
 | Processes | `fork`, `execve`, `wait`, signals with handlers and alternate stacks, `prctl(PR_SET_PDEATHSIG)` (accepted, not acted on) |

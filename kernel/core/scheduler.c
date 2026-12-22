@@ -280,6 +280,24 @@ int task_spawn_fork(const registers_t *regs, const uint8_t *fpu, void *proc, uin
     return (int)t->pid;
 }
 
+/* how many threads (that have not ended) a program has: its main one and the ones it cloned */
+uint32_t task_group_count(uint32_t thread_group)
+{
+    uint32_t n = 0;
+    for (int i = 0; i < MAX_TASKS; i++)
+        if (tasks[i].in_use && tasks[i].thread_group == thread_group && tasks[i].state != TASK_STATE_ZOMBIE) n++;
+    return n;
+}
+
+/* the ids of a program's threads that have not ended (up to max); how many */
+int task_group_tids(uint32_t thread_group, uint32_t *out, int max)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_TASKS && n < max; i++)
+        if (tasks[i].in_use && tasks[i].thread_group == thread_group && tasks[i].state != TASK_STATE_ZOMBIE) out[n++] = tasks[i].pid;
+    return n;
+}
+
 int task_kill_group(uint32_t thread_group, task_t *except)
 {
     int killed = 0;

@@ -401,6 +401,73 @@ static int load_file_bytes(proc_t *p, const char *path, uint64_t off, uint64_t v
     return 0;
 }
 
+/* The pages of a big program (a browser or an editor of 200 MB, started again for each of its helper processes) are kept once: the first program that
+ * needs a page of the file reads it, the others map the same page. A segment that is written to gets its own copy of a page on the first write (the
+ * same copy-on-write as after a fork). Only whole pages that lie inside the file's bytes are shared; the first and last page of a segment are read as usual. */
+#define IMG_MIN_BYTES (8u << 20)
+#define IMG_FILES 4
+static struct { char path[VFS_NAME_LEN]; uint32_t size, npages; uint32_t *pg; } img[IMG_FILES];
+
+static int img_slot(const char *path)
+{
+    uint32_t size = fsbridge_size(path);
+    int free_slot = -1;
+    for (int i = 0; i < IMG_FILES; i++) {
+        if (!img[i].pg) { if (free_slot < 0) free_slot = i; continue; }
+        if (strcmp(img[i].path, path)) continue;
+        if (img[i].size == size) return i;
+        for (uint32_t k = 0; k < img[i].npages; k++) if (img[i].pg[k]) free_physical_page(img[i].pg[k]);     /* the file changed: the pages are let go (running programs keep theirs) */
+        free(img[i].pg);
+        img[i].pg = 0;
+        free_slot = i;
+    }
+    if (free_slot < 0 || size < IMG_MIN_BYTES) return -1;
+    uint32_t np = (size + PAGE_SIZE - 1) / PAGE_SIZE;
+    uint32_t *pg = (uint32_t *)malloc(np * sizeof(uint32_t));
+    if (!pg) return -1;
+    memset(pg, 0, np * sizeof(uint32_t));
+    strncpy(img[free_slot].path, path, VFS_NAME_LEN - 1);
+    img[free_slot].path[VFS_NAME_LEN - 1] = 0;
+    img[free_slot].size = size; img[free_slot].npages = np; img[free_slot].pg = pg;
+    return free_slot;
+}
+
+/* the page `idx` of the file, read in when first asked for; 0 = none */
+static uint32_t img_page(int slot, uint32_t idx)
+{
+    if (idx >= img[slot].npages) return 0;
+    if (!img[slot].pg[idx]) {
+        uint32_t ph = alloc_physical_page();
+        if (!ph) return 0;
+        int got = fsbridge_read(img[slot].path, P2V(ph), PAGE_SIZE, idx * PAGE_SIZE);
+        if (got < 0) { free_physical_page(ph); return 0; }
+        img[slot].pg[idx] = ph;
+    }
+    return img[slot].pg[idx];
+}
+
+/* maps the whole pages of [va, va + n) (the file's bytes from `off`) onto the shared pages; returns how many pages were done from `first_page_va` on (0 = none,
+ * the caller reads everything itself) */
+static int load_file_shared(proc_t *p, const char *path, uint64_t off, uint64_t va, uint64_t n, uint64_t *done_lo, uint64_t *done_hi)
+{
+    *done_lo = *done_hi = 0;
+    if (((off - va) & 0xFFF) || n < 2 * PAGE_SIZE) return 0;
+    int slot = img_slot(path);
+    if (slot < 0) return 0;
+    uint64_t lo = (va + 0xFFF) & ~0xFFFull, hi = (va + n) & ~0xFFFull;
+    if (hi <= lo) return 0;
+    uint64_t v;
+    for (v = lo; v < hi; v += PAGE_SIZE) {
+        uint32_t ph = img_page(slot, (uint32_t)((off + (v - va)) / PAGE_SIZE));
+        if (!ph) break;
+        if (paging_virt_to_phys(p->pgdir, v)) break;                       /* already something there: left to the caller */
+        if (page_ref_inc(ph) != 0) break;
+        if (paging_map_in(p->pgdir, v, ph, pte_flags(PROT_READ)) != 0) { free_physical_page(ph); break; }
+    }
+    if (v > lo) { *done_lo = lo; *done_hi = v; }
+    return v > lo;
+}
+
 static const char *fd_path(proc_t *p, int fd)
 {
     if (p && fd >= 0 && fd <= 2 && p->std_fd[fd] > 2) fd = p->std_fd[fd];      /* 0, 1 or 2 redirected to a file (dup2, or closed and reopened: git maps what it opened as 1): that file */
@@ -899,8 +966,15 @@ static int load_elf64(proc_t *p, const char *path, uint64_t *bias_io, uint64_t *
             start += PAGE_SIZE;
         }
         if (start < end && vma_insert(p, start, end, prot) != 0) return -ENOMEM;
-        if (ph[i].filesz && load_file_bytes(p, path, ph[i].offset, va, ph[i].filesz, prot | PROT_WRITE) != 0)
-            return -ENOMEM;
+        if (ph[i].filesz) {
+            uint64_t dlo, dhi;
+            if (load_file_shared(p, path, ph[i].offset, va, ph[i].filesz, &dlo, &dhi)) {
+                uint64_t tail = va + ph[i].filesz;
+                if (dlo > va && load_file_bytes(p, path, ph[i].offset, va, dlo - va, prot | PROT_WRITE) != 0) return -ENOMEM;
+                if (dhi < tail && load_file_bytes(p, path, ph[i].offset + (dhi - va), dhi, tail - dhi, prot | PROT_WRITE) != 0) return -ENOMEM;
+            } else if (load_file_bytes(p, path, ph[i].offset, va, ph[i].filesz, prot | PROT_WRITE) != 0)
+                return -ENOMEM;
+        }
         if (!*phdr_va && eh.phoff >= ph[i].offset && eh.phoff < ph[i].offset + ph[i].filesz)
             *phdr_va = va + (eh.phoff - ph[i].offset);
     }
@@ -1662,10 +1736,11 @@ static uint64_t sys_tgkill(int sig, uint32_t nr, uint64_t a, uint64_t b, uint64_
 
 int linux64_trace;
 
+
 void linux64_syscall(registers_t *r)
 {
     uint64_t nr = r->rax, a = r->rdi, b = r->rsi, c = r->rdx, d = r->r10, e = r->r8, f = r->r9;
-    uint64_t ret;
+    uint64_t ret = 0;
     proc_t *ptp = proc_current();
     if (ptp && ptp->tracer && ptp->pt_mode == 2) {                    /* ptrace: stopped at the entry of the call (the tracer may change it) */
         ptrace_syscall_stop(ptp, r, 1);

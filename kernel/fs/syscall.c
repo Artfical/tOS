@@ -281,6 +281,15 @@ static int syscall_exec_user_w(uint64_t path_ptr, uint64_t argv_ptr, uint64_t en
     char *storage = (char *)(scratch + FS_NAME_LEN + vec_bytes);
     strncpy(path, (const char *)(uintptr_t)path_ptr, FS_NAME_LEN - 1);
     path[FS_NAME_LEN - 1] = 0;
+    /* /proc/self/exe (a browser starts its helper processes through it) and /proc/PID/exe are the program's own file */
+    if (procfs_is(path) && path[5] == '/') {
+        int pl = (int)strlen(path);
+        if (pl > 4 && !strcmp(path + pl - 4, "/exe")) {
+            char tgt[VFS_NAME_LEN];
+            int ln = procfs_readlink(path, tgt, (int)sizeof(tgt) - 1);
+            if (ln > 0) { tgt[ln] = 0; strcpy(path, tgt); }
+        }
+    }
     uint32_t used = 0;
     int rc = copy_user_vector_w(argv_ptr, argv, PROC_EXEC_MAX_ARGS, storage, PROC_EXEC_BYTES, &used, wide);
     if (rc >= 0)
@@ -1797,6 +1806,7 @@ static void linux_stat64_fill(linux_stat64_t *st, const vfs_entry_t *entry)
         type = entry->is_dir ? 0x4000u : 0x8000u;
     st->st_mode = type | (entry->mode & 07777u);
     st->st_nlink = 1;
+    if (type == 0x4000u && (entry->inode >> 28) == (PROCFS_TASKDIR_INO >> 28)) st->st_nlink = 2 + (entry->inode & 0xFFFFu);   /* /proc/PID/task: 2 + one per thread (other directories keep 1: find takes 2 to mean "no subdirectories") */
     st->st_uid = entry->uid;
     st->st_gid = entry->gid;
     st->st_size = entry->size;
@@ -2757,8 +2767,8 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             int sig = (int)(number == LINUX_SYS_TGKILL ? c : b);
             if (sig < 0 || sig > 64) return (uint32_t)-EINVAL;
             if (sig == 0) return 0;
-            if (sig == 6 && regs) {
-                /* abort(): the return addresses on the stack say who gave up */
+            if (sig == 6 && regs && !(proc_current() && proc_current()->mm64)) {
+                /* abort(): the return addresses on the stack say who gave up (of a 32-bit program: a 64-bit program's stack is not at a 32-bit address) */
                 serial_write("linux: SIGABRT, stack:\n");
                 uint32_t sp = regs->useresp;
                 char row[112], h[12];

@@ -63,6 +63,8 @@ int  task_spawn_user_thread(const registers_t *parent_regs, uint64_t child_stack
 int  task_spawn_fork(const registers_t *parent_regs, const uint8_t *fpu, void *proc, uint64_t *pgdir,
                      uint64_t child_stack, int tls_gdt_entry);
 int  task_kill_group(uint32_t thread_group, task_t *except);
+int task_group_tids(uint32_t thread_group, uint32_t *out, int max);
+uint32_t task_group_count(uint32_t thread_group);       /* the program's threads that have not ended */
 int  task_futex_wait(uint64_t user_addr, uint32_t expected, uint64_t deadline_ms);
 int  task_futex_wake(uint64_t user_addr, uint32_t count);
 task_t *task_by_pid(uint32_t pid);

@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include "vfs.h"
 
+#define PROCFS_TASKDIR_INO 0x10000000u      /* the inode of /proc/PID/task: with the number of threads in its low 16 bits (stat turns it into the link count) */
+
 /* /proc for Linux programs: files made up when they are looked at (cpuinfo, meminfo, uptime, version, the
  * processes' own status...). Nothing is stored: procfs_gen() writes a file's text into a buffer. */
 

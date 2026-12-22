@@ -1,5 +1,6 @@
 #include "procfs.h"
 #include "proc.h"
+#include "scheduler.h"
 #include "string.h"
 #include "memory.h"
 #include "debugmon.h"
@@ -140,7 +141,7 @@ static int gen_status_pid(proc_t *p, char *b, int cap)
     return n;
 }
 
-int procfs_gen(const char *path, char *b, int cap)
+static int procfs_gen_i(const char *path, char *b, int cap)
 {
     if (!procfs_is(path) || path[5] != '/') return -1;
     const char *s = path + 6;
@@ -222,7 +223,7 @@ static void fill(vfs_entry_t *e, const char *name, int dir, uint32_t inode)
 static const char *const top_files[] = { "cpuinfo", "meminfo", "version", "cmdline", "filesystems", "mounts", "uptime", "loadavg", "stat", 0 };
 static const char *const pid_files[] = { "stat", "status", "cmdline", "comm", "environ", "maps", "auxv", "statm", "limits", 0 };
 
-int procfs_stat(const char *path, vfs_entry_t *e)
+static int procfs_stat_i(const char *path, vfs_entry_t *e)
 {
     if (!procfs_is(path)) return -1;
     if (path[5] == 0) { fill(e, "proc", 1, 1); return 0; }
@@ -234,13 +235,94 @@ int procfs_stat(const char *path, vfs_entry_t *e)
     uint32_t pid = parse_pid(s, &rest);
     if (pid && find_pid(pid)) {
         if (!*rest) { fill(e, s, 1, 100 + pid); return 0; }
-        if (!strcmp(rest, "/fd") || !strcmp(rest, "/task")) { fill(e, s, 1, 100 + pid); return 0; }
+        if (!strcmp(rest, "/task")) {            /* a directory with one entry per thread: its link count is 2 + the threads (a browser counts them this way to know that it is alone) */
+            uint32_t n = task_group_count(pid);
+            fill(e, s, 1, PROCFS_TASKDIR_INO | (n < 1 ? 1 : n > 0xFFFF ? 0xFFFF : n));
+            return 0;
+        }
+        if (!strcmp(rest, "/fd")) { fill(e, s, 1, 100 + pid); return 0; }
+        if (!strncmp(rest, "/fd/", 4) && rest[4] >= '0' && rest[4] <= '9') {       /* an open descriptor: what it stands for (as stat follows the link) */
+            proc_t *p = find_pid(pid);
+            uint32_t fd = 0;
+            const char *q = rest + 4;
+            while (*q >= '0' && *q <= '9' && fd < 100000) { fd = fd * 10 + (uint32_t)(*q - '0'); q++; }
+            if (!p || *q) return -1;
+            if (fd < 3) { fill(e, q - 1 > rest ? q - 1 : s, 0, 5); e->mode = 0x2000u | 0620u; return 0; }          /* the console */
+            if (fd - 3 >= PROC_MAX_FDS || p->fd[fd - 3] == -1) return -1;
+            if (p->fdpath[fd - 3][0] && !procfs_is(p->fdpath[fd - 3]) && vfs_stat(p->fdpath[fd - 3], e) == 0) return 0;     /* a file or a folder */
+            fill(e, s, 0, 5);                                                                                           /* a pipe, a socket, an event: not a file */
+            e->mode = 0x1000u | 0600u;
+            return 0;
+        }
         if (!strcmp(rest, "/exe") || !strcmp(rest, "/cwd") || !strcmp(rest, "/root")) { fill(e, s, 0, 100 + pid); e->mode = 0xA000u | 0777u; return 0; }
     }
     return -1;
 }
 
+static int procfs_readdir_i(const char *path, vfs_entry_t *out, int max);
+static int procfs_readlink_i(const char *path, char *buf, int cap);
+
+/* /proc/PID/task/TID[/...] is the program's own folder as seen by that thread (a browser looks at its own thread's folder), and a path with a / at the end is
+ * the same without it. Where the path is not such, it is returned as it is. */
+static const char *task_view(const char *path, char *out, int cap)
+{
+    if (!procfs_is(path) || path[5] != '/') return path;
+    int n = (int)strlen(path);
+    if (n >= cap) return path;
+    const char *rest;
+    uint32_t pid = parse_pid(path + 6, &rest);
+    if (pid && !strncmp(rest, "/task/", 6) && rest[6] >= '0' && rest[6] <= '9') {
+        const char *q = rest + 6;
+        uint32_t tid = 0;
+        while (*q >= '0' && *q <= '9') { tid = tid * 10 + (uint32_t)(*q - '0'); q++; }
+        task_t *t = (*q == 0 || *q == '/') ? task_by_pid(tid) : 0;
+        if (t && t->in_use && t->state != TASK_STATE_ZOMBIE && t->thread_group == pid) {
+            char dig[12]; int dk = 0; uint32_t v = pid;
+            while (v) { dig[dk++] = (char)('0' + v % 10); v /= 10; }
+            int o = 0;
+            strcpy(out, "/proc/"); o = 6;
+            while (dk) out[o++] = dig[--dk];
+            for (; *q && o < cap - 1; q++) out[o++] = *q;
+            out[o] = 0;
+            while (o > 6 && out[o - 1] == '/') out[--o] = 0;
+            return out;
+        }
+    }
+    if (n > 6 && path[n - 1] == '/') {
+        strcpy(out, path);
+        while (n > 6 && out[n - 1] == '/') out[--n] = 0;
+        return out;
+    }
+    return path;
+}
+
+int procfs_gen(const char *path, char *b, int cap) { char t[VFS_NAME_LEN]; return procfs_gen_i(task_view(path, t, sizeof(t)), b, cap); }
+int procfs_stat(const char *path, vfs_entry_t *e) { char t[VFS_NAME_LEN]; return procfs_stat_i(task_view(path, t, sizeof(t)), e); }
+int procfs_readlink(const char *path, char *buf, int cap) { char t[VFS_NAME_LEN]; return procfs_readlink_i(task_view(path, t, sizeof(t)), buf, cap); }
 int procfs_readdir(const char *path, vfs_entry_t *out, int max)
+{
+    char t[VFS_NAME_LEN];
+    path = task_view(path, t, sizeof(t));
+    if (procfs_is(path) && path[5] == '/') {
+        const char *rest;
+        uint32_t pid = parse_pid(path + 6, &rest);
+        if (pid && find_pid(pid) && !strcmp(rest, "/task")) {            /* one folder per thread */
+            uint32_t tids[64];
+            int k = task_group_tids(pid, tids, 64), n = 0;
+            for (int i = 0; i < k && n < max; i++) {
+                char name[12]; int nk = 0; uint32_t v = tids[i]; char d[12]; int dk = 0;
+                while (v) { d[dk++] = (char)('0' + v % 10); v /= 10; }
+                while (dk) name[nk++] = d[--dk];
+                name[nk] = 0;
+                fill(&out[n++], name, 1, 100 + tids[i]);
+            }
+            return n;
+        }
+    }
+    return procfs_readdir_i(path, out, max);
+}
+
+static int procfs_readdir_i(const char *path, vfs_entry_t *out, int max)
 {
     if (!procfs_is(path)) return -1;
     int n = 0;
@@ -293,7 +375,7 @@ int procfs_readdir(const char *path, vfs_entry_t *out, int max)
     return -1;
 }
 
-int procfs_readlink(const char *path, char *buf, int cap)
+static int procfs_readlink_i(const char *path, char *buf, int cap)
 {
     if (!procfs_is(path) || path[5] != '/') return -1;
     const char *rest;
