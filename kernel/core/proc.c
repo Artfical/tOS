@@ -121,8 +121,11 @@ uint8_t proc_vfd_extra[VFS_GLOBAL_FDS];
 void proc_vfd_ref(int vfd) { if (vfd >= 0 && vfd < VFS_GLOBAL_FDS && proc_vfd_extra[vfd] < 255) proc_vfd_extra[vfd]++; }
 void proc_vfd_unref(int vfd)
 {
-    if (vfd >= 0 && vfd < VFS_GLOBAL_FDS && proc_vfd_extra[vfd]) { proc_vfd_extra[vfd]--; return; }
-    vfs_close(vfd);
+    task_preempt_disable();                           /* (two programs that let go of one file at once: only the last closes it) */
+    int more = vfd >= 0 && vfd < VFS_GLOBAL_FDS && proc_vfd_extra[vfd];
+    if (more) proc_vfd_extra[vfd]--;
+    task_preempt_enable();
+    if (!more) vfs_close(vfd);
 }
 
 void proc_fd_close(proc_t *p, int slot)

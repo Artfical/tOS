@@ -1,6 +1,7 @@
 #include "vfs.h"
 #include "ramfs.h"
 #include "string.h"
+#include "scheduler.h"
 #include "memory.h"
 #include "terminal.h"
 #include "serial.h"
@@ -342,8 +343,11 @@ int vfs_open(const char *path, int flags)
     if (created) own_new(m, abs, 0);
 
     for (int i = 0; i < VFS_GLOBAL_FDS; i++) {
-        if (!fd_table[i].used) {
-            fd_table[i].used = 1;
+        task_preempt_disable();                       /* (looking and taking in one go: another task may open a file at this moment) */
+        int mine = !fd_table[i].used;
+        if (mine) fd_table[i].used = 1;
+        task_preempt_enable();
+        if (mine) {
             fd_table[i].fd = fd;
             fd_table[i].mount_idx = (int)(m - mounts);
             int j = 0;
@@ -497,7 +501,14 @@ int vfs_exists_raw(const char *path)
     return vfs_stat_abs(abs, &e) == 0;
 }
 
-int vfs_nofollow;       /* set by vfs_lstat: a symbolic link as the last part of the path is itself, not what it points to */
+/* set by vfs_lstat: a symbolic link as the last part of the path is itself, not what it points to (each task has its own: another may stat at
+ * the same time) */
+int *vfs_nofollow(void)
+{
+    static int early;
+    task_t *t = task_current();
+    return t ? &t->nofollow : &early;
+}
 
 int vfs_stat(const char *path, vfs_entry_t *entry)
 {
@@ -516,9 +527,9 @@ int vfs_stat(const char *path, vfs_entry_t *entry)
 
 int vfs_lstat(const char *path, vfs_entry_t *entry)
 {
-    vfs_nofollow = 1;
+    *vfs_nofollow() = 1;
     int rc = vfs_stat(path, entry);
-    vfs_nofollow = 0;
+    *vfs_nofollow() = 0;
     return rc;
 }
 

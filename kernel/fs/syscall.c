@@ -2715,6 +2715,7 @@ static uint64_t linux_syscall_handler(uint32_t number, uint64_t a, uint64_t b,
             /* dup2(copy of the console, k) puts the console back on k: that stays (a shell undoes "> file" so) */
             int put_back = (number == 63 || number == 330) && (int)b == k && (int64_t)r >= 0;
             if (!put_back) xp->std_fd[k] = saved;
+            else if (!is_std_target(xp, saved)) proc_fd_close(xp, saved - 3);      /* what was there is closed: a script's every "echo > file" kept its file open, until no file could be opened */
             return r;
         }
     }

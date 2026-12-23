@@ -53,6 +53,8 @@ typedef struct {
     int  (*drop)(uiapp_t *a, int x, int y, const char *paths, int op, int copy);
     /* told something while it is open (a link from the web: show this app's page): it is brought to the front, not opened again. NULL = opened anew */
     void (*show)(uiapp_t *a, const char *arg);
+    /* the person closes the window (red button, menu): 1 = the app sees to it itself (it may ask first) and the window stays until then. NULL = closed at once */
+    int  (*ask_close)(uiapp_t *a);
 } uiapp_class_t;
 
 struct uiapp {

@@ -64,6 +64,8 @@ The X screen is 1024x768. The tOS window starts at 800x560 and shows the top lef
 
 tos-wm also tells the desktop what the program is: the window's title is the program's X class (Firefox's windows are class `firefox`, so the title is Firefox and the title bar and the Dock show the Firefox icon). It writes `/tmp/.tos-x.title` for that, and reads `/tmp/.tos-x.size`, which the window writes.
 
+When the window is closed (the red button, or Close Window in the menu), the desktop writes a number to `/tmp/.tos-x.close`, and tos-wm sends the program's windows `WM_DELETE_WINDOW`: the program closes, or asks about unsaved work first. A window that does not know that message is cut off with `XKillClient`. When tos-wm does not answer within four seconds, the X server is ended, and the program with it.
+
 ## Other X programs
 
 Any Linux X11 client built for x86-64 and glibc runs the same way: `tos-x <client>`. Programs that need extensions such as GLX or XRender may not. Programs built with [SDL 2](/tos/dev-sdl) and [Qt](/tos/dev-qt) have their own packages (`sdl2`, `qt6-base`). GTK and xterm are not in the package list yet.

@@ -848,5 +848,5 @@ const uiapp_class_t app_files = {
     f_init, f_draw, f_press, f_drag, f_release, f_key, f_wheel, f_tick, f_close,
     0, 0, 0,
     0,
-    f_drop, 0,
+    f_drop, 0, 0,
 };

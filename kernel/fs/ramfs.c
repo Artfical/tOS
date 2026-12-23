@@ -6,6 +6,7 @@
 #include "serial.h"
 #include "terminal.h"
 #include "auth.h"
+#include "scheduler.h"
 
 /* how many files and folders the root file system holds: more on a machine with the memory (a big install is tens of thousands of files) */
 static uint32_t ramfs_max_inodes = 32768;
@@ -217,6 +218,10 @@ void ramfs_init(void)
     serial_write("ramfs: init\n");
 }
 
+/* Tasks are switched in the middle of kernel code too. Two of them in here at once took the same free slot of fds (or inode), or one read a
+ * folder's entries the other had just freed: a file could not be written, now and then. So each operation runs to its end: none of them waits. */
+#define LOCKED(call) do { task_preempt_disable(); int rc_ = (call); task_preempt_enable(); return rc_; } while (0)
+
 int ramfs_vfs_open(const char *path, int flags);
 int ramfs_vfs_close(int fd);
 int ramfs_vfs_read(int fd, void *buf, uint32_t size);
@@ -229,20 +234,36 @@ int ramfs_vfs_stat(const char *path, vfs_entry_t *entry);
 int ramfs_vfs_symlink(const char *target, const char *path);
 int ramfs_vfs_readlink(const char *path, char *buf, uint32_t size);
 static int ramfs_setattr(void *ctx, const char *path, uint32_t mode, uint32_t uid, uint32_t gid);
+static int ramfs_setattr_stub(void *ctx, const char *path, uint32_t mode, uint32_t uid, uint32_t gid) { LOCKED(ramfs_setattr(ctx, path, mode, uid, gid)); }
 
-static int ramfs_open_stub(void *ctx, const char *path, int flags) { (void)ctx; return ramfs_vfs_open(path, flags); }
-static int ramfs_close_stub(void *ctx, int fd) { (void)ctx; return ramfs_vfs_close(fd); }
-static int ramfs_read_stub(void *ctx, int fd, void *buf, uint32_t size) { (void)ctx; return ramfs_vfs_read(fd, buf, size); }
-static int ramfs_write_stub(void *ctx, int fd, const void *buf, uint32_t size) { (void)ctx; return ramfs_vfs_write(fd, buf, size); }
-static int ramfs_truncate_stub(void *ctx, int fd, uint32_t size);
-static int ramfs_lseek_stub(void *ctx, int fd, uint32_t offset, int whence) { (void)ctx; return ramfs_vfs_lseek(fd, offset, whence); }
-static int ramfs_readdir_stub(void *ctx, const char *path, vfs_entry_t *entries, int max) { (void)ctx; return ramfs_vfs_readdir(path, entries, max); }
-static int ramfs_mkdir_stub(void *ctx, const char *path, uint32_t mode) { (void)ctx; return ramfs_mkdir_mode(path, mode); }
-static int ramfs_unlink_stub(void *ctx, const char *path) { (void)ctx; return ramfs_vfs_unlink(path); }
-static int ramfs_stat_stub(void *ctx, const char *path, vfs_entry_t *entry) { (void)ctx; return ramfs_vfs_stat(path, entry); }
-static int ramfs_rename_stub(void *ctx, const char *old, const char *new_path) { (void)ctx; return ramfs_rename(old, new_path); }
-static int ramfs_symlink_stub(void *ctx, const char *target, const char *path) { (void)ctx; return ramfs_vfs_symlink(target, path); }
-static int ramfs_readlink_stub(void *ctx, const char *path, char *buf, uint32_t size) { (void)ctx; return ramfs_vfs_readlink(path, buf, size); }
+static int ramfs_open_stub(void *ctx, const char *path, int flags) { (void)ctx; LOCKED(ramfs_vfs_open(path, flags)); }
+static int ramfs_close_stub(void *ctx, int fd) { (void)ctx; LOCKED(ramfs_vfs_close(fd)); }
+static int ramfs_read_stub(void *ctx, int fd, void *buf, uint32_t size)
+{
+    (void)ctx;
+    uint32_t got = 0;
+    do {                                                     /* a piece at a time, so a big file does not hold the desktop up */
+        uint32_t part = size - got > (1u << 20) ? 1u << 20 : size - got;
+        task_preempt_disable();
+        int n = ramfs_vfs_read(fd, (uint8_t *)buf + got, part);
+        task_preempt_enable();
+        if (n < 0) return got ? (int)got : n;
+        got += (uint32_t)n;
+        if ((uint32_t)n < part) break;
+    } while (got < size);
+    return (int)got;
+}
+static int ramfs_write_stub(void *ctx, int fd, const void *buf, uint32_t size) { (void)ctx; LOCKED(ramfs_vfs_write(fd, buf, size)); }
+static int ramfs_truncate(int fd, uint32_t size);
+static int ramfs_truncate_stub(void *ctx, int fd, uint32_t size) { (void)ctx; LOCKED(ramfs_truncate(fd, size)); }
+static int ramfs_lseek_stub(void *ctx, int fd, uint32_t offset, int whence) { (void)ctx; LOCKED(ramfs_vfs_lseek(fd, offset, whence)); }
+static int ramfs_readdir_stub(void *ctx, const char *path, vfs_entry_t *entries, int max) { (void)ctx; LOCKED(ramfs_vfs_readdir(path, entries, max)); }
+static int ramfs_mkdir_stub(void *ctx, const char *path, uint32_t mode) { (void)ctx; LOCKED(ramfs_mkdir_mode(path, mode)); }
+static int ramfs_unlink_stub(void *ctx, const char *path) { (void)ctx; LOCKED(ramfs_vfs_unlink(path)); }
+static int ramfs_stat_stub(void *ctx, const char *path, vfs_entry_t *entry) { (void)ctx; LOCKED(ramfs_vfs_stat(path, entry)); }
+static int ramfs_rename_stub(void *ctx, const char *old, const char *new_path) { (void)ctx; LOCKED(ramfs_rename(old, new_path)); }
+static int ramfs_symlink_stub(void *ctx, const char *target, const char *path) { (void)ctx; LOCKED(ramfs_vfs_symlink(target, path)); }
+static int ramfs_readlink_stub(void *ctx, const char *path, char *buf, uint32_t size) { (void)ctx; LOCKED(ramfs_vfs_readlink(path, buf, size)); }
 
 void ramfs_mount_vfs(void)
 {
@@ -259,7 +280,7 @@ void ramfs_mount_vfs(void)
     ops.stat    = ramfs_stat_stub;
     ops.rename  = ramfs_rename_stub;
     ops.symlink = ramfs_symlink_stub;
-    ops.setattr = ramfs_setattr;
+    ops.setattr = ramfs_setattr_stub;
     ops.readlink = ramfs_readlink_stub;
     vfs_mount("/", &ops, 0);
 }
@@ -415,9 +436,8 @@ int ramfs_vfs_write(int fd, const void *buf, uint32_t size)
     return size;
 }
 
-static int ramfs_truncate_stub(void *ctx, int fd, uint32_t size)
+static int ramfs_truncate(int fd, uint32_t size)
 {
-    (void)ctx;
     if (fd < 0 || fd >= RAMFS_MAX_FDS || !fds[fd].used) return -1;
     ramfs_inode_t *n = iget(fds[fd].ino);
     if (!n || (n->mode & S_IFDIR)) return -1;
@@ -571,7 +591,10 @@ int ramfs_vfs_unlink(const char *path)
  * every file in a package's directory first, then the now-empty
  * directory itself. Rejects non-empty directories rather than
  * silently orphaning their contents. */
-int ramfs_rmdir(const char *path)
+static int rmdir_now(const char *path);
+int ramfs_rmdir(const char *path) { LOCKED(rmdir_now(path)); }
+
+static int rmdir_now(const char *path)
 {
     if (vfs_check_remove(path) != 0) return -1;
     uint32_t ino = resolve_path(path, 0);
@@ -615,10 +638,10 @@ int ramfs_rmdir(const char *path)
     return 0;
 }
 
-extern int vfs_nofollow;
+extern int *vfs_nofollow(void);
 int ramfs_vfs_stat(const char *path, vfs_entry_t *entry)
 {
-    uint32_t ino = resolve_path(path, vfs_nofollow ? 0 : 1);
+    uint32_t ino = resolve_path(path, *vfs_nofollow() ? 0 : 1);
     if (!ino) return -1;
     ramfs_inode_t *n = iget(ino);
     if (!n) return -1;
@@ -637,11 +660,12 @@ int ramfs_vfs_stat(const char *path, vfs_entry_t *entry)
 
 int ramfs_set_mtime(const char *abs_path, uint32_t t)
 {
+    task_preempt_disable();
     uint32_t ino = resolve_path(abs_path, 1);
     ramfs_inode_t *n = ino ? iget(ino) : 0;
-    if (!n) return -1;
-    n->mtime = t;
-    return 0;
+    if (n) n->mtime = t;
+    task_preempt_enable();
+    return n ? 0 : -1;
 }
 
 /* permission bits and/or owner (VFS_KEEP leaves a field alone) */
@@ -658,7 +682,10 @@ static int ramfs_setattr(void *ctx, const char *path, uint32_t mode, uint32_t ui
     return 0;
 }
 
-int ramfs_rename(const char *old_path, const char *new_path)
+static int rename_now(const char *old_path, const char *new_path);
+int ramfs_rename(const char *old_path, const char *new_path) { LOCKED(rename_now(old_path, new_path)); }
+
+static int rename_now(const char *old_path, const char *new_path)
 {
     uint32_t old_ino = resolve_path(old_path, 0);
     if (!old_ino) return -1;

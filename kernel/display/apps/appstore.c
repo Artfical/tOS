@@ -999,5 +999,5 @@ const uiapp_class_t app_appstore = {
     0, 0, 0,
     as_hover,
     0,
-    as_show,
+    as_show, 0,
 };

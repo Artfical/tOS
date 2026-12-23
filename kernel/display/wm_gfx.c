@@ -296,6 +296,14 @@ void wm_gfx_native_closed(window_t *w)
     w->native = 0;
 }
 
+/* the person closes a window: a Linux program is asked first (it may have text to save) */
+static void close_asked(window_t *w)
+{
+    uiapp_t *ap = w->kind == WIN_KIND_NATIVE ? w->native : 0;
+    if (ap && ap->cls->ask_close && ap->cls->ask_close(ap)) return;
+    wm_close_window(w);
+}
+
 static void launch(const app_t *a)
 {
     sound_click();
@@ -644,7 +652,7 @@ static void do_action(int a)
     case A_NEW:       if (f) { action_target = f; pending_action = WM_ACTION_NEW; } break;
     case A_OPEN:      if (f) { action_target = f; pending_action = WM_ACTION_OPEN; } break;
     case A_SAVE:      if (f) { action_target = f; pending_action = WM_ACTION_SAVE; } break;
-    case A_CLOSE:     if (f) wm_close_window(f); break;
+    case A_CLOSE:     if (f) close_asked(f); break;
     case A_MINIMIZE:  if (f) genie(f, 0); break;
     case A_ZOOM:      if (f) zoom_window(f); break;
     case A_PIN:       if (f) { f->pinned = !f->pinned; dirty = 1; } break;
@@ -4319,7 +4327,7 @@ static void press(int x, int y)
             int cx = 18 + i * 20, cy = TITLE_H / 2;
             if ((lx - cx) * (lx - cx) + (ly - cy) * (ly - cy) <= 64) {
                 sound_click();
-                if (i == 0) wm_close_window(w);
+                if (i == 0) close_asked(w);
                 else if (i == 1) genie(w, 0);
                 else zoom_window(w);
                 return;

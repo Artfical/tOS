@@ -504,8 +504,8 @@ uint64_t timer_handler(uint64_t esp)
     return current->esp;
 }
 
-void task_preempt_disable(void) { current->no_preempt++; }
-void task_preempt_enable(void)  { if (current->no_preempt) current->no_preempt--; }
+void task_preempt_disable(void) { if (current) current->no_preempt++; }      /* (no tasks yet while the system starts) */
+void task_preempt_enable(void)  { if (current && current->no_preempt) current->no_preempt--; }
 
 void task_yield(void)   { asm volatile("int $32"); }
 
@@ -524,6 +524,7 @@ void task_exit(void)
         current->tls_gdt_entry = -1;
     }
     unlink_task(current);
+    current->no_preempt = 0;             /* (it may have ended inside such a stretch: a bad address given to read()) */
     current->state = TASK_STATE_ZOMBIE;
     for (;;) asm volatile("int $32");
 }

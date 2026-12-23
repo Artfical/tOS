@@ -6,6 +6,8 @@
  * keep their size and are centred. Menus and tooltips are override-redirect: not touched.
  * It also tells the desktop what the program is called: /tmp/.tos-x.title, "Name\nicon key\n" (Firefox's windows are class
  * "firefox": the title Firefox and the Firefox icon in the title bar and the Dock).
+ * When the person closes the desktop window, the desktop writes a new number to /tmp/.tos-x.close: tos-wm asks the program's windows to
+ * close (WM_DELETE_WINDOW, so it can ask about text that is not saved) and answers with that number in /tmp/.tos-x.wm.
  *
  *   gcc tos-wm.c -o tos-wm -lX11
  */
@@ -14,6 +16,7 @@
 #include <X11/Xatom.h>
 #include <ctype.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +26,9 @@
 
 #define SIZE_FILE "/tmp/.tos-x.size"
 #define TITLE_FILE "/tmp/.tos-x.title"
+#define CLOSE_FILE "/tmp/.tos-x.close"
+#define WM_FILE "/tmp/.tos-x.wm"
+#define PID_FILE "/tmp/.tos-x.pid"
 #define MAXW 64
 
 static Display *dpy;
@@ -119,6 +125,15 @@ static int transient(Window w)
 
 static void focus(Window w) { XSetInputFocus(dpy, w, RevertToPointerRoot, CurrentTime); }
 
+/* dialogs stay above the windows that fill the screen: one that is shown first (VLC asks about privacy before its own window comes) would be
+ * hidden behind it, and the program would wait for an answer nobody can give */
+static void dialogs_up(void)
+{
+    Window last = 0;
+    for (int i = 0; i < nall; i++) if (!has(top, ntop, all[i])) { XRaiseWindow(dpy, all[i]); last = all[i]; }
+    if (last) focus(last);
+}
+
 static void manage(Window w)
 {
     XSetWindowBorderWidth(dpy, w, 0);
@@ -127,6 +142,7 @@ static void manage(Window w)
     else { add(top, &ntop, w); fit(w); }
     XMapRaised(dpy, w);
     focus(w);
+    dialogs_up();
     publish(w);
 }
 
@@ -135,6 +151,57 @@ static void forget(Window w)
     del(top, &ntop, w);
     del(all, &nall, w);
     if (nall) { focus(all[nall - 1]); publish(all[nall - 1]); }
+}
+
+static long read_number(const char *path)
+{
+    char b[24];
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    int n = (int)read(fd, b, sizeof(b) - 1);
+    close(fd);
+    if (n <= 0) return 0;
+    b[n] = 0;
+    return atol(b);
+}
+
+static void answer(const char *s)
+{
+    int fd = open(WM_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd >= 0) { if (write(fd, s, strlen(s)) < 0) { } close(fd); }
+}
+
+/* asks a window to close: the program decides (it may ask first); a program whose main window does not know the question is cut off */
+static void ask_close(Window w)
+{
+    Atom *p = 0, del_win = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
+    int n = 0, knows = 0;
+    if (XGetWMProtocols(dpy, w, &p, &n)) { for (int i = 0; i < n; i++) if (p[i] == del_win) knows = 1; XFree(p); }
+    if (!knows) { if (has(top, ntop, w)) XKillClient(dpy, w); return; }
+    XEvent e;
+    memset(&e, 0, sizeof(e));
+    e.xclient.type = ClientMessage; e.xclient.window = w; e.xclient.message_type = XInternAtom(dpy, "WM_PROTOCOLS", False);
+    e.xclient.format = 32; e.xclient.data.l[0] = (long)del_win; e.xclient.data.l[1] = CurrentTime;
+    XSendEvent(dpy, w, False, NoEventMask, &e);
+}
+
+static void check_close(void)
+{
+    static long seen = -1;
+    long n = read_number(CLOSE_FILE);
+    if (seen < 0) { seen = n; answer("ready\n"); return; }          /* (what was there before this server started is not for us) */
+    if (n == seen) return;
+    seen = n;
+    char b[24];
+    snprintf(b, sizeof(b), "%ld\n", n);
+    answer(b);
+    /* the program's windows; and the newest dialog: while it is open the program often takes no other answer */
+    Window l[MAXW + 1];
+    int k = ntop;
+    memcpy(l, top, (size_t)k * sizeof(Window));
+    for (int i = nall - 1; i >= 0; i--) if (!has(top, ntop, all[i])) { l[k++] = all[i]; break; }
+    for (int i = 0; i < k; i++) ask_close(l[i]);
+    if (!k) { long pid = read_number(PID_FILE); if (pid > 1) kill((pid_t)pid, SIGTERM); }     /* no program: the server alone ends */
 }
 
 static int on_error(Display *d, XErrorEvent *e) { (void)d; (void)e; return 0; }
@@ -146,6 +213,15 @@ int main(void)
     root = DefaultRootWindow(dpy);
     XSetErrorHandler(on_error);
     read_size();
+    check_close();
+    {   /* no arrow of the root window's own (an X): the desktop draws one already, and menus, which often have none, take the root's */
+        static char none[1];
+        XColor c;
+        memset(&c, 0, sizeof(c));
+        Pixmap m = XCreateBitmapFromData(dpy, root, none, 1, 1);
+        XDefineCursor(dpy, root, XCreatePixmapCursor(dpy, m, m, &c, &c, 0, 0));
+        XFreePixmap(dpy, m);
+    }
     XSelectInput(dpy, root, SubstructureRedirectMask | SubstructureNotifyMask);
     XSync(dpy, False);
     int fd = ConnectionNumber(dpy);
@@ -176,6 +252,7 @@ int main(void)
         select(fd + 1, &rd, 0, 0, &tv);
         if (read_size()) for (int i = 0; i < ntop; i++) fit(top[i]);
         else keep_fit();
+        check_close();
         XFlush(dpy);
     }
 }

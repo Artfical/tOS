@@ -1866,5 +1866,5 @@ const uiapp_class_t app_tfire = {
     tf_init, tf_draw, tf_press, 0, 0, tf_key, tf_wheel, tf_tick, tf_close,
     0, 0, 0,
     tf_hover,
-    0, 0,
+    0, 0, 0,
 };

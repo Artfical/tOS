@@ -419,6 +419,18 @@ static void on_progress(int received)
 }
 
 /* the whole file at `path`, `size` bytes, into *data (inside *buf, which the caller frees) */
+/* what a try that failed says: the server's status when it answered with an error, or what went wrong on the way */
+static void answer_status(int n, const uint8_t *b, char why[48])
+{
+    why[0] = 0;
+    if (n > 12 && !strncmp((const char *)b, "HTTP/1.", 7)) {
+        if (b[9] == '2') return;
+        strcpy(why, "the server answered ");
+        char c[4] = { (char)b[9], (char)b[10], (char)b[11], 0 };
+        strcat(why, c);
+    } else if (n < 0) strncpy(why, http_strerror(n), 47), why[47] = 0;
+}
+
 static int download(uint32_t ip, const char *path, uint32_t size, uint8_t **buf, uint8_t **data)
 {
     int cap = (int)size + 32768;
@@ -428,28 +440,42 @@ static int download(uint32_t ip, const char *path, uint32_t size, uint8_t **buf,
     int he0 = -1;
     dl_total = size; dl_part = 0; dl_shown = 0;
     http_progress = on_progress;
-    for (int attempt = 0; attempt < 8 && (he0 < 0 || got < size); attempt++) {
+    int failed = 0;                                   /* tries in a row that brought nothing: a pause before the next, longer each time (1, 2, 4, 8 s) */
+    char why[48] = "";
+    for (int attempt = 0; attempt < 12 && failed < 8 && (he0 < 0 || got < size); attempt++) {
+        if (failed) task_sleep(1000u << (failed > 3 ? 3 : failed - 1));
+        failed++;
         if (he0 < 0) {
             int n = http_get(ip, TPKG_HOST, 80, path, b, cap);
+            answer_status(n, b, why);
             if (n <= 12 || strncmp((char *)b, "HTTP/1.", 7) || strncmp((char *)b + 9, "200", 3)) continue;
             he0 = header_end(b, n);
             if (he0 < 0) continue;
             got = (uint32_t)(n - he0);
+            if (got) failed = 0;
         } else {
             /* the rest: read after what is there, then drop the answer's headers */
             uint8_t *dst = b + he0 + got;
             dl_part = got;
             int n = http_get_from(ip, TPKG_HOST, 80, path, got, dst, cap - he0 - (int)got);
+            answer_status(n, dst, why);
             if (n <= 12 || strncmp((char *)dst, "HTTP/1.", 7) || strncmp((char *)dst + 9, "206", 3)) continue;
             int he = header_end(dst, n);
             if (he < 0) continue;
             memmove(dst, dst + he, (size_t)(n - he));
             got += (uint32_t)(n - he);
+            if (n > he) failed = 0;
         }
     }
     http_progress = 0;
     terminal_putchar('\n');
-    if (he0 < 0 || got != size) { free(b); terminal_writestring("tpkg: the download stopped (check the network and try again)\n"); return -1; }
+    if (he0 < 0 || got != size) {
+        free(b);
+        terminal_writestring("tpkg: the download stopped (");
+        terminal_writestring(why[0] ? why : "check the network");
+        terminal_writestring("; try again later)\n");
+        return -1;
+    }
     *buf = b;
     *data = b + he0;
     return 0;
@@ -797,6 +823,11 @@ static int tpkg_install(uint32_t ip, const char *name, const char *list)
     terminal_writestring(")");
     uint8_t *buf, *data;
     if (download(ip, e.path, e.size, &buf, &data) != 0) return 0;
+    if (!sha_ok(data, e.size, e.sha)) {                 /* damaged on the way: once more from the start */
+        free(buf);
+        terminal_writestring("tpkg: the download is damaged (checksum); downloading it again");
+        if (download(ip, e.path, e.size, &buf, &data) != 0) return 0;
+    }
     if (!sha_ok(data, e.size, e.sha)) { free(buf); terminal_writestring("tpkg: the download is damaged (checksum); nothing was installed\n"); return 0; }
     {                                              /* the signature: made by the package server's key over name, version, size and checksum */
         if (!g_sigs) g_sigs = fetch_sigs(ip);

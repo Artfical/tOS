@@ -20,7 +20,7 @@ if [ -f /tmp/.tos-x.pid ]; then
   fi
 fi
 echo $$ > /tmp/.tos-x.spid
-rm -f /tmp/.X11-unix/X0 /tmp/.tos-x.size /tmp/.tos-x.title
+rm -f /tmp/.X11-unix/X0 /tmp/.tos-x.size /tmp/.tos-x.title /tmp/.tos-x.wm
 $X/bin/Xfbdev :0 -nolisten tcp -ac -extension MIT-SHM -mouse evdev,,device=/dev/input/event0 -keybd evdev,,device=/dev/input/event1 2>/tmp/Xfbdev.log &
 XPID=$!
 echo $XPID > /tmp/.tos-x.pid
@@ -35,3 +35,5 @@ WPID=$!
 export XDG_DATA_DIRS=${XDG_DATA_DIRS:-/system/pkg/gtk-data/share:/system/pkg/gtk3/share}
 # (this script's own server and window manager: another tos-x may have started its own by the time this program ends)
 if [ $# -gt 0 ]; then "$@"; kill $WPID $XPID 2>/dev/null; else wait; fi
+[ "$(cat /tmp/.tos-x.pid 2>/dev/null)" = "$XPID" ] && rm -f /tmp/.tos-x.wm
+true

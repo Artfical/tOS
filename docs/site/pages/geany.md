@@ -33,7 +33,7 @@ Like each program of the X kind, Geany opens in its own tOS window (see [Windowe
 ## What to know
 
 - Geany is 2.1, built from its signed release tarball on Ubuntu 22.04, and runs on the GTK 3 of the `gtk3` package. Its source is beside the package on the server, and its licences are in `/system/pkg/geany/`.
-- Save before you close the window: the red button ends Geany at once, and it does not ask about text that is not saved (**File, Quit** does).
+- Closing the window with text that is not saved asks what to do with it: Cancel, Don't save or Save (with `xorg` 1.19.7-10 or newer: `sudo tpkg upgrade`).
 - The first window takes a while to appear on a slow virtual machine.
 - Translations, the built-in terminal (the VTE part) and the plugins of the separate Geany Plugins project are not in the package.
 - There is no D-Bus here, so Geany does not open files through another running copy of itself.

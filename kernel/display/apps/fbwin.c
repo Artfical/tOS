@@ -10,6 +10,10 @@
  * /tmp/.tos-x.size, and the title and icon it finds for the program come back in /tmp/.tos-x.title. */
 #define SIZE_FILE "/tmp/.tos-x.size"
 #define TITLE_FILE "/tmp/.tos-x.title"
+/* closing: the desktop writes a new number in CLOSE_FILE, tos-wm asks the program to close (WM_DELETE_WINDOW: it may ask about unsaved
+ * text) and answers with that number in WM_FILE. No WM_FILE (another program in the window, an older xorg package): closed at once */
+#define CLOSE_FILE "/tmp/.tos-x.close"
+#define WM_FILE "/tmp/.tos-x.wm"
 
 /* Linux programs' window: a bitmap of shared pages (800 x 560, 32 bits, one page per row) the program draws in through
  * /dev/fb0, and an evdev device that tells it about the pointer and the keys. */
@@ -37,6 +41,8 @@ typedef struct {
     int tx, ty;                    /* where the desktop's pointer is: what the X server is to be told */
     int cw, ch, vw, vh;            /* the window's size, and the part of the screen it shows */
     uint32_t title_ms;
+    int asking;                    /* the window manager was asked to close the program, at ask_ms */
+    uint32_t ask_ms;
     char title_seen[96];
     /* /dev/dri/card0: dumb buffers (a page per row, like the window's own), what is shown, and flip-complete events */
     struct { int used; uint32_t w, h, npg; uint32_t pg[DRM_MAXROWS]; } gem[DRM_NGEM];
@@ -255,10 +261,36 @@ static void fb_draw(uiapp_t *a, gfx_surface_t *s, int x, int y, int w, int h)
     }
 }
 
+static uint32_t ask_n;                                /* the number of the last request to close */
+
+static int fb_ask_close(uiapp_t *a)
+{
+    fbw_t *f = a->st;
+    if (!f->owner || uihost_exists(WM_FILE) != 1) return 0;
+    char b[16] = "";
+    ui_num(b, (int)++ask_n); strcat(b, "\n");
+    if (uihost_write(CLOSE_FILE, b, (uint32_t)strlen(b)) != 0) return 0;
+    f->ask_ms = uihost_ms();
+    f->asking = 1;
+    return 1;
+}
+
 static int fb_tick(uiapp_t *a)
 {
     fbw_t *f = a->st;
     uint32_t now = uihost_ms();
+    if (f->asking && (int32_t)(now - f->ask_ms) > 4000) {        /* did the window manager hear it? If not, the program is ended (its window goes with it) */
+        uint8_t *d; uint32_t n;
+        int heard = 0;
+        f->asking = 0;
+        if (uihost_read(WM_FILE, &d, &n) == 0) {
+            char b[16] = "";
+            ui_num(b, (int)ask_n);
+            heard = n > strlen(b) && !memcmp(d, b, strlen(b)) && d[strlen(b)] == '\n';
+            free(d);
+        }
+        if (!heard) uihost_end_program(f->owner);
+    }
     if (now - f->title_ms > 700) {                    /* what the window manager found for the program: its name and which icon it is */
         f->title_ms = now;
         uint8_t *d; uint32_t n;
@@ -294,7 +326,7 @@ static void fb_close(uiapp_t *a)
 const uiapp_class_t app_fbwin = {
     "fbwin", "Linux program", "terminal", TFBW_DEF_W, TFBW_DEF_H, 1, (int)sizeof(fbw_t),
     fb_init, fb_draw, fb_press, fb_drag, fb_release, fb_key, fb_wheel, fb_tick, fb_close,
-    0, 0, 0, fb_hover, 0, 0,
+    0, 0, 0, fb_hover, 0, 0, fb_ask_close,
 };
 
 /* ---- for the system calls ---- */

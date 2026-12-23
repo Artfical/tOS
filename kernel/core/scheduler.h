@@ -47,6 +47,7 @@ typedef struct task {
     uint64_t *pgdir;        /* the address space of a user process (NULL = the kernel's) */
     void *proc;             /* the process this task is, if any (see proc.h) */
     uint8_t fpu_state[512] __attribute__((aligned(16)));
+    int nofollow;            /* vfs_lstat is looking (vfs.c) */
 } task_t;
 
 void scheduler_init(void);
