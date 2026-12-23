@@ -1,7 +1,13 @@
-# Geany in the App Store, shared program pages, and the /proc folders that browsers look at
+# Geany, dragging windows on the graphics card, and a sturdier Linux layer
 
 ## packages | Added
 - `geany` 2.1: a fast, light editor for text and code with syntax colours, tabs, search, a symbol list and a Build menu, in a window of its own (GTK 3). In the App Store under Developer, with its own icon in the Dock; a page about it in the docs.
+
+## desktop | Improved
+- On a virtual machine whose host renders 3D (QEMU `-device virtio-vga-gl`), a window that is dragged is put on the screen by the host's graphics card. When the drag begins the screen under the window, the window with its shadow and the bars are sent to the card once; each frame of the drag is a few quads sent without waiting, so it costs the processor about 0.05 ms where it cost 80 to 100 ms. When the drag ends (or anything else changes) the desktop draws a whole picture the usual way. Other displays and real machines are unchanged.
+
+## kernel | Added
+- The kernel's own use of the card (`vgl`): a context, textures, shaders and quads, with frames sent to the host and shown without waiting for either.
 
 ## kernel | Improved
 - A program file of 8 MB or more (a browser, an editor made with Electron) is read once: the processes that run it, and the helper processes it starts again from the same file, map the same pages, and a page that is written to gets a copy of its own on the first write. A 224 MB program that was copied whole for each helper process no longer runs the memory out.
@@ -13,3 +19,6 @@
 
 ## tools | Added
 - `tools/app-smoke.py` opens each app of the Dock and checks that it shows a window and that the kernel logs no fault.
+
+## tools | Fixed
+- `tools/qemu_drive.py` logs in through the current Recovery screens again (the screenshot and animation scripts use it).
