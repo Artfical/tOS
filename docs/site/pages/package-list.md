@@ -16,7 +16,7 @@ A package is offered to your system only when its build can run it, so the list 
 | sqlite | 3.46.1 | Public domain | Embedded SQL database |
 | libffi | 3.4.6 | MIT | Foreign function interface |
 | liblzma | 5.8.4 | Public domain | LZMA compression |
-| expat | 2.6.2 | MIT | XML parser |
+| expat | 2.6.4 | MIT | XML parser |
 | pcre2 | 10.44 | BSD-3 | Perl-compatible regex |
 | libyaml | 0.2.5 | MIT | YAML parser |
 | terminfo | 6.5 | MIT | Terminal capability database |
@@ -27,7 +27,7 @@ A package is offered to your system only when its build can run it, so the list 
 |---|---|---|---|
 | gcc | 15.3.0-3 | GPL-3.0+ | C/C++ compiler, includes binutils, make, glibc-dev |
 | binutils | 2.46.1 | GPL-3.0+ | as, ld, ar, nm, objdump, strip, readelf |
-| make | 4.4 | GPL-3.0 | Build automation |
+| make | 4.4.1 | GPL-3.0 | Build automation |
 | cmake | 3.30.5 | BSD-3 | Build system generator |
 | ninja | 1.12.1 | Apache-2.0 | Fast build system |
 | autoconf | 2.72 | GPL-3.0+ | Configure script generator |
@@ -116,7 +116,7 @@ A package is offered to your system only when its build can run it, so the list 
 
 | Package | Version | Licence | Description |
 |---|---|---|---|
-| xorg | 1.19.7-8 | MIT | Xfbdev server, tos-x, X11 libs |
+| xorg | 1.19.7-10 | MIT | Xfbdev server, tos-x, X11 libs |
 | libreoffice | 7.3.7-6 | MPL-2.0 | Writer, Calc, Impress, Draw and Math |
 | vlc | 3.0.24 | GPL-2.0+ | VLC media player |
 | mesa | 23.2.1 | MIT and others | OpenGL, OpenGL ES and EGL (software renderer) |
