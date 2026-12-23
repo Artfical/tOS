@@ -16,6 +16,7 @@
 
 extern int wm_gfx_open_native(const char *id, const char *arg);
 extern void uihost_close_window(void *app);
+extern void uihost_end_program(uint32_t pid);
 
 #define DRM_MAXROWS 768                               /* a dumb buffer: up to 1024 x 768 (a page per row) */
 #define DRM_NGEM 6
@@ -91,6 +92,15 @@ static void pointer(fbw_t *f, int x, int y)
     f->tx = x; f->ty = y;
 }
 
+/* the pointer is not over the window (or has not moved since it opened): the X server draws an arrow of its own, so it goes to the last pixel of
+ * the screen, where nothing of it shows; else a second arrow stays in the middle of the window */
+static void park(fbw_t *f)
+{
+    cur_dev = 0;
+    f->tx = TFBW_W - 1; f->ty = TFBW_H - 1;
+    sync(f);
+}
+
 static void fb_press(uiapp_t *a, int x, int y, int button)
 {
     fbw_t *f = a->st;
@@ -113,7 +123,7 @@ static void fb_hover(uiapp_t *a, int x, int y)
 {
     fbw_t *f = a->st;
     cur_dev = 0;
-    if (x < 0 || y < 0) return;
+    if (x < 0 || y < 0) { park(f); return; }
     pointer(f, x, y);
     sync(f);
 }
@@ -191,6 +201,7 @@ static void fb_init(uiapp_t *a, const char *arg)
     f->cw = TFBW_DEF_W; f->ch = TFBW_DEF_H;                  /* (vw, vh: set by the first draw, which writes the size file) */
     f->mx = f->my = -1;
     f->tx = f->ty = -1;
+    park(f);
     f->next_fb = 100;                                 /* DRM framebuffer ids (0 is no framebuffer) */
     cur = f;
 }
@@ -277,6 +288,7 @@ static void fb_close(uiapp_t *a)
     for (int y = 0; y < TFBW_H; y++) if (f->pg[y]) { free_physical_page(f->pg[y]); f->pg[y] = 0; }   /* the program's mappings keep theirs */
     for (int g = 0; g < DRM_NGEM; g++) if (f->gem[g].used) { for (uint32_t r = 0; r < f->gem[g].npg; r++) free_physical_page(f->gem[g].pg[r]); f->gem[g].used = 0; }
     if (cur == f) cur = 0;
+    if (f->owner) uihost_end_program(f->owner);       /* the window was closed: the X server (or the program that drew in it) ends too, and with it its programs */
 }
 
 const uiapp_class_t app_fbwin = {
@@ -297,7 +309,7 @@ uint32_t fbwin_page(int row) { return cur && row >= 0 && row < TFBW_H ? cur->pg[
 void fbwin_set_owner(uint32_t pid) { if (cur) cur->owner = pid; }
 void fbwin_owner_gone(uint32_t pid)
 {
-    if (cur && !cur->closed && cur->owner == pid && cur->app) uihost_close_window(cur->app);
+    if (cur && !cur->closed && cur->owner == pid && cur->app) { cur->owner = 0; uihost_close_window(cur->app); }
 }
 
 int fbwin_ev_ready(int dev) { return cur && cur->head[dev] != cur->tail[dev]; }

@@ -15,6 +15,7 @@
 #include "service.h"
 #include "scheduler.h"
 #include "tpkg_gui.h"
+#include "serial.h"
 
 /* The App Store runs these same routines on a task of its own: what they would print to the terminal is kept as
  * the job's last line instead (gui_mode), and the download's progress as a percentage. */
@@ -25,7 +26,11 @@ static void tp_write(const char *s)
 {
     if (!gui_mode) { terminal_writestring(s); return; }
     for (; *s; s++) {
-        if (*s == '\n') { if (gui_cur[0]) strcpy(gui_what, gui_cur); gui_cur[0] = 0; continue; }
+        if (*s == '\n') {
+            if (gui_cur[0]) { strcpy(gui_what, gui_cur); serial_write("App Store: "); serial_write(gui_cur); serial_write("\n"); }
+            gui_cur[0] = 0;
+            continue;
+        }
         uint32_t n = (uint32_t)strlen(gui_cur);
         if (n < sizeof(gui_cur) - 1) { gui_cur[n] = *s; gui_cur[n + 1] = 0; }
     }
@@ -63,7 +68,7 @@ static char *g_sigs;                  /* the signatures fetched for this install
 static int   allow_unsigned;          /* --unsigned */
 
 typedef struct {
-    char name[40], version[32], license[32], desc[120], sha[65], path[128], deps[96];   /* deps: comma-separated names */
+    char name[40], version[32], license[32], desc[120], sha[65], path[128], deps[256];   /* deps: comma-separated names */
     uint32_t size;
 } tpkg_entry_t;
 
@@ -248,7 +253,7 @@ static int list_entry(const char *list, int n, tpkg_entry_t *e)
         if (*p) p++;
         if (!ll || line[0] == '#') { i--; continue; }
         if (i != n) continue;
-        char buf[512];
+        char buf[1024];                               /* (a line cut short would lose the last names of deps) */
         if (ll >= sizeof(buf)) ll = sizeof(buf) - 1;
         memcpy(buf, line, ll);
         buf[ll] = 0;
@@ -751,7 +756,7 @@ static int tpkg_install(uint32_t ip, const char *name, const char *list)
         return 0;
     }
     if (e.deps[0]) {
-        char deps[96];
+        char deps[sizeof(e.deps)];
         strcpy(deps, e.deps);
         for (char *t = deps; *t;) {
             char *end = t;

@@ -21,6 +21,8 @@ Click the Geany icon, or give it a file:
 geany notes.txt main.c
 ```
 
+![Geany with a C file open: syntax colours, the list of functions, structs and macros on the left, and Geany's icon in the Dock](shot:geany.png)
+
 - The **Symbols** tab on the left lists the functions, classes and variables of the file that is open; the **Documents** tab lists the open files.
 - Geany colours the file by its type (C, Python, Rust, Go, shell, Markdown, HTML and many more); **Document, Set Filetype** changes it.
 - **Build** compiles and runs a program with the compiler that is installed (`sudo tpkg install gcc`): the output appears in the panel under the editor.
@@ -31,6 +33,7 @@ Like each program of the X kind, Geany opens in its own tOS window (see [Windowe
 ## What to know
 
 - Geany is 2.1, built from its signed release tarball on Ubuntu 22.04, and runs on the GTK 3 of the `gtk3` package. Its source is beside the package on the server, and its licences are in `/system/pkg/geany/`.
+- Save before you close the window: the red button ends Geany at once, and it does not ask about text that is not saved (**File, Quit** does).
 - The first window takes a while to appear on a slow virtual machine.
 - Translations, the built-in terminal (the VTE part) and the plugins of the separate Geany Plugins project are not in the package.
 - There is no D-Bus here, so Geany does not open files through another running copy of itself.

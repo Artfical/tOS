@@ -300,22 +300,32 @@ void gfx_blit_scaled(gfx_surface_t *s, const gfx_image_t *im, int x, int y, int 
 }
 
 /* a window's shadow from the nine-slice picture: corners as they are, edges stretched */
-void gfx_shadow(gfx_surface_t *s, int x, int y, int w, int h, int strength)
+void gfx_shadow(gfx_surface_t *s, int x, int y, int w, int h, int strength) { gfx_shadow_r(s, x, y, w, h, 12, strength); }
+
+void gfx_shadow_r(gfx_surface_t *s, int x, int y, int w, int h, int r, int strength)
 {
     const gfx_image_t *im = gfx_image("shadow");
     if (!im) return;
     const int pad = 40, slice = 52;            /* matches the generator: 40 px margin around the box */
     int X = x - pad, Y = y - pad, W = w + 2 * pad, H = h + 2 * pad;
     if (W < 2 * slice || H < 2 * slice) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
     for (int j = 0; j < H; j++) {
         int py = Y + j;
         if (py < s->cy0 || py >= s->cy1) continue;
         int sy = j < slice ? j : (j >= H - slice ? im->h - (H - j) : slice);
+        /* inside the box itself nothing shows, so skip the work; the box has round corners, and what is outside of them does show */
+        int skip0 = W, skip1 = W;
+        if (j >= pad && j < H - pad) {
+            int in = 0, dy = r - 1 - (j - pad < H - pad - 1 - j ? j - pad : H - pad - 1 - j);
+            if (dy >= 0) { int t = r; while (t > 0 && t * t + dy * dy > r * r) t--; in = r - t + 1; }
+            skip0 = pad + in; skip1 = W - pad - in;
+        }
         for (int i = 0; i < W; i++) {
             int px = X + i;
             if (px < s->cx0 || px >= s->cx1) continue;
-            /* inside the box itself nothing shows, so skip the work */
-            if (i >= pad && i < W - pad && j >= pad && j < H - pad) { i = W - pad - 1; continue; }
+            if (i >= skip0 && i < skip1) { i = skip1 - 1; continue; }
             int sx = i < slice ? i : (i >= W - slice ? im->w - (W - i) : slice);
             int a = im->rgba[(sy * im->w + sx) * 4 + 3] * strength / 255;
             if (a) blend(&s->px[py * s->w + px], 0, a);

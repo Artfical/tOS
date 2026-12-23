@@ -53,7 +53,7 @@ META = {   # who makes what, and the colours of an app's featured card: as in tO
     'curl': ('Daniel Stenberg', '#5AC8C8', '#146E82'),
     'strace': ('strace contributors', '#FAC85A', '#C87814'),
     'gdb': ('GNU Project', '#F07878', '#961E32'),
-    'geany': ('Geany contributors', '#6EC8EC', '#1F5F94'),
+    'geany': ('Geany team', '#6EC8EC', '#1F5F94'),
 }
 NAV = [('Discover', 'star', '/'), ('Create', 'pen-tool', '/create/'), ('Work', 'plane', '/work/'), ('Play', 'rocket', '/play/'),
        ('Develop', 'square-terminal', '/develop/'), ('Categories', 'layout-grid', '/categories/')]

@@ -263,7 +263,7 @@ void ds_glass_draw(gfx_surface_t *s, const ds_glass_shape_t *shape, const ds_gla
     if (f.n == 1 && p->elevation != DS_E_FLAT) {
         ds_shadow_t sd[2];
         ds_elevation((ds_elev_t)p->elevation, sd);
-        gfx_shadow(s, shape->rr[0].x, shape->rr[0].y, shape->rr[0].w, shape->rr[0].h, clamp((sd[0].alpha + sd[1].alpha) * 2, 0, 255));
+        gfx_shadow_r(s, shape->rr[0].x, shape->rr[0].y, shape->rr[0].w, shape->rr[0].h, shape->rr[0].r, clamp((sd[0].alpha + sd[1].alpha) * 2, 0, 255));
     }
 
     /* adaptive tint: how bright the backdrop under the shape is, and the tint that keeps the label readable on it */

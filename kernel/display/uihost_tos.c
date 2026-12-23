@@ -270,6 +270,7 @@ int uihost_users(uihost_user_t *out, int max)
     return count;
 }
 
+int wm_gfx_cmd_has_window(const char *command);
 int wm_gfx_take_authorization(void);
 
 int uihost_add_user(const char *name, const char *password, const char *full, int admin)
@@ -560,6 +561,7 @@ const char *uihost_version(void) { return TOS_VERSION; }
 
 /* ---- App Store ---- */
 #include "tpkg_gui.h"
+#include "proc.h"
 
 int uihost_store_start(int op, const char *name)
 {
@@ -575,6 +577,9 @@ void uihost_store_show(const char *name)
 void uihost_store_launch(const char *command)
 {
     /* an app with a window of its own starts in a Terminal nobody needs to see; a command-line app is the Terminal */
-    if (!strcmp(command, "firefox") || !strcmp(command, "winecfg")) wm_open_terminal_hidden(command);
+    if (wm_gfx_cmd_has_window(command) || !strcmp(command, "winecfg")) wm_open_terminal_hidden(command);
     else wm_open_terminal(command);
 }
+
+/* a Linux program whose window was closed: asked to end (SIGTERM) */
+void uihost_end_program(uint32_t pid) { proc_signal(proc_by_pid(pid), 15); }

@@ -158,6 +158,8 @@ static const app_t apps[] = {
     { "libreoffice-impress", "Impress", "libreoffice-impress", WIN_KIND_NATIVE, 3, 0, "libreoffice", "loimpress" },
     { "libreoffice-draw",    "Draw",    "libreoffice-draw",    WIN_KIND_NATIVE, 3, 0, "libreoffice", "lodraw" },
     { "libreoffice-math",    "Math",    "libreoffice-math",    WIN_KIND_NATIVE, 3, 0, "libreoffice", "lomath" },
+    { "vlc",         "VLC",           "vlc",        WIN_KIND_NATIVE,      3, 0, 0, 0 },
+    { "geany",       "Geany",         "geany",      WIN_KIND_NATIVE,      3, 0, 0, 0 },
     { "@about",      "About tOS",     "about",      WIN_KIND_PANEL,       0, PANEL_ABOUT, 0, 0 },
 };
 #define NAPPS ((int)(sizeof(apps) / sizeof(apps[0])))
@@ -168,6 +170,13 @@ static uint32_t bounce_ms;
 
 static const char *app_pkg(const app_t *a) { return a->pkg ? a->pkg : a->id; }
 static const char *app_cmd(const app_t *a) { return a->cmd ? a->cmd : a->id; }
+
+/* does this command (or package) open a window of its own? Then the Terminal it starts in need not be seen */
+int wm_gfx_cmd_has_window(const char *command)
+{
+    for (int i = 0; i < NAPPS; i++) if (apps[i].dock == 3 && (!strcmp(app_cmd(&apps[i]), command) || !strcmp(app_pkg(&apps[i]), command))) return 1;
+    return 0;
+}
 
 static const app_t *app_for_window(const window_t *w)
 {

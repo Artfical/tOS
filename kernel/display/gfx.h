@@ -35,7 +35,8 @@ void gfx_rrect(gfx_surface_t *s, int x, int y, int w, int h, int r, uint32_t c, 
 void gfx_rrect_outline(gfx_surface_t *s, int x, int y, int w, int h, int r, uint32_t c, int alpha);
 void gfx_circle(gfx_surface_t *s, int cx, int cy, int r, uint32_t c, int alpha);
 void gfx_hline(gfx_surface_t *s, int x, int y, int w, uint32_t c, int alpha);
-void gfx_shadow(gfx_surface_t *s, int x, int y, int w, int h, int strength);   /* behind a w x h box */
+void gfx_shadow(gfx_surface_t *s, int x, int y, int w, int h, int strength);   /* behind a w x h box (corners of 12) */
+void gfx_shadow_r(gfx_surface_t *s, int x, int y, int w, int h, int r, int strength);   /* the same with corners of r */
 
 /* copies a rectangle of `src` (same size surfaces or not) to `dst` at the same coordinates */
 void gfx_copy_rect(gfx_surface_t *dst, const gfx_surface_t *src, int x, int y, int w, int h);
