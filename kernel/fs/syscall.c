@@ -1862,8 +1862,10 @@ static int linux_fd_stat(int fd, linux_stat64_t *st)
     if (vfs_stat(p->fdpath[fd - 3], &entry) != 0) {
         int vfd = proc_vfd(p, fd);                         /* a file unlinked while open: its descriptor still knows its size */
         if (vfd < 0) return vfs_denied() ? -EACCES : -ENOENT;
+        vfs_fd_hold(vfd);
         int cur = vfs_lseek(vfd, 0, 1), end = vfs_lseek(vfd, 0, 2);
         if (cur >= 0) vfs_lseek(vfd, cur, 0);
+        vfs_fd_release(vfd);
         if (end < 0) return -ENOENT;
         memset(&entry, 0, sizeof(entry));
         entry.size = (uint32_t)end; entry.mode = 0100600u;
@@ -1953,6 +1955,21 @@ int syscall_fd_inherit(proc_t *src, int ss, proc_t *dst, int ds)
     return 0;
 }
 
+/* the hidden descriptor behind 0, 1 or 2 goes to the top of the table: the number it has is one the program may want for itself (0, or -EMFILE) */
+static int std_move_up(proc_t *p, int fd)
+{
+    int slot = -1;
+    for (int i = PROC_MAX_FDS - 1; i > fd - 3; i--)
+        if (p->fd[i] == -1) { slot = i; break; }
+    if (slot < 0) return -EMFILE;
+    int r = syscall_fd_inherit(p, fd - 3, p, slot);
+    if (r < 0) return r;
+    p->fd_flags[slot] = 0;
+    for (int k = 0; k < 3; k++) if (p->std_fd[k] == fd) p->std_fd[k] = slot + 3;
+    proc_fd_close(p, fd - 3);
+    return 0;
+}
+
 /* dup, dup2, dup3: newfd -1 = the lowest free one */
 static uint32_t linux_dup(int oldfd, int newfd, int cloexec)
 {
@@ -1990,8 +2007,8 @@ static uint32_t linux_dup(int oldfd, int newfd, int cloexec)
             if (p->fd[i] == -1) { slot = i; break; }
         if (slot < 0) return (uint32_t)-EMFILE;
     } else if (p->fd[slot] != -1) {
-        if (is_std_target(p, newfd)) return (uint32_t)-EBUSY;
-        proc_fd_close(p, slot);
+        if (is_std_target(p, newfd)) { if (std_move_up(p, newfd) != 0) return (uint32_t)-EBUSY; }
+        else proc_fd_close(p, slot);
     }
     if (old_console) {                                  /* the console has no slot: the copy is an alias of it */
         p->fd[slot] = PROC_FD_CONSOLE(oldfd);
@@ -2063,6 +2080,7 @@ static uint32_t linux_open_path(uint64_t path_ptr, uint32_t flags, uint32_t mode
         if (k < 3) {
             p->std_closed &= (uint8_t)~(1u << k);
             p->std_fd[k] = (int)r;
+            std_move_up(p, (int)r);
             return (uint32_t)k;
         }
     }
@@ -3573,10 +3591,8 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             if (e || (int32_t)d < 0) return (uint32_t)-EINVAL;   /* offsets past 2 GB do not exist here */
             if (!c) return 0;
             if (number == 180 ? !user_wr_ok(b, c) : !user_range_ok(b, c)) return (uint32_t)-EFAULT;
-            int cur = vfs_lseek(vfd, 0, 1);
-            if (cur < 0 || vfs_lseek(vfd, d, 0) < 0) return (uint32_t)-ESPIPE;
-            int n = number == 180 ? vfs_read(vfd, (void *)(uintptr_t)b, c) : vfs_write(vfd, (const void *)(uintptr_t)b, c);
-            vfs_lseek(vfd, (uint32_t)cur, 0);
+            int n = number == 180 ? vfs_pread(vfd, (void *)(uintptr_t)b, c, (uint32_t)d) : vfs_pwrite(vfd, (const void *)(uintptr_t)b, c, (uint32_t)d);
+            if (n == -2) return (uint32_t)-ESPIPE;
             return n < 0 ? (uint32_t)-EIO : (uint32_t)n;
         }
 

@@ -1225,21 +1225,34 @@ static uint64_t sys_msg(int send, int fd, uint64_t msg, uint32_t flags, register
     return total;
 }
 
-/* madvise: MADV_DONTNEED (4) gives anonymous memory back: what is read afterwards is zeros (jemalloc, Go and others check) */
+/* the private pages of [start, end) are given back; the regions stay, and a page touched again is a new one, all zeros. Shared pages stay. */
+static void discard_level(uint64_t *t, int level, uint64_t base, uint64_t start, uint64_t end)
+{
+    uint64_t span = 1ull << (12 + 9 * (level - 1));
+    int first = start > base ? (int)((start - base) / span) : 0;
+    for (int i = first; i < 512; i++) {
+        uint64_t lo = base + (uint64_t)i * span;
+        if (lo >= end) break;
+        if (!(t[i] & PTE_PRESENT) && !(level == 1 && (t[i] & PTE_SAVED))) continue;
+        uint64_t phys = t[i] & 0x000FFFFFFFFFF000ull;
+        if (level > 1) { discard_level((uint64_t *)P2V(phys), level - 1, lo, start, end); continue; }
+        if (t[i] & PTE_SHARED) continue;
+        t[i] = 0;
+        asm volatile("invlpg (%0)" : : "r"(lo) : "memory");
+        free_physical_page((uint32_t)phys);                   /* (one owner fewer, where a fork shares it) */
+    }
+}
+
+/* madvise: MADV_DONTNEED (4) gives anonymous memory back: what is read afterwards is zeros (jemalloc, Go and others check).
+ * MADV_FREE (8) lets the system take it whenever it likes: now */
 static uint64_t sys_madvise(uint64_t addr, uint64_t len, int advice)
 {
     proc_t *p = proc_current();
     if (addr & 0xFFF) return (uint64_t)-EINVAL;
-    if (advice != 4 || !p || !len) return 0;
+    if ((advice != 4 && advice != 8) || !p || !len) return 0;
     uint64_t end = (addr + len + 0xFFF) & ~0xFFFull;
     if (end <= addr || end > PAGING_USER_END) return (uint64_t)-ENOMEM;
-    for (uint64_t pg = addr; pg < end; pg += PAGE_SIZE) {
-        uint32_t phys = (uint32_t)paging_virt_to_phys(p->pgdir, pg);
-        if (!phys) continue;                                  /* not there yet: it will be zeros when it comes */
-        if (paging_cow_break(p->pgdir, pg) < 0) continue;     /* shared since a fork: our own copy first */
-        phys = (uint32_t)paging_virt_to_phys(p->pgdir, pg) & ~0xFFFu;
-        if (phys) memset(P2V(phys), 0, PAGE_SIZE);
-    }
+    if (p->pgdir) discard_level(p->pgdir, 4, 0, addr, end);
     return 0;
 }
 

@@ -1,4 +1,6 @@
 #include "memory.h"
+#include "scheduler.h"
+#include "serial.h"
 #include "terminal.h"
 #include "string.h"
 #include "paging.h"
@@ -182,25 +184,45 @@ void memory_init(uint32_t mem_upper, uint32_t reserved_end)
  * search stopped */
 static uint32_t alloc_cursor;
 
+extern void sprintf_u32(char *out, uint32_t v);
+
+/* memory is full: said in the serial log (the first times), because what follows looks like something else (SQLite's "disk I/O error") */
+static void out_of_pages(void)
+{
+    static int said;
+    if (said >= 8) return;
+    said++;
+    char n[12];
+    serial_write("memory: full, ");
+    sprintf_u32(n, used_pages / 256); serial_write(n);
+    serial_write(" MB of ");
+    sprintf_u32(n, total_pages / 256); serial_write(n);
+    serial_write(" MB in use; ");
+    task_t *t = task_current();
+    serial_write(t ? t->name : "the kernel");
+    serial_write(" asked for a page\n");
+}
+
 uint32_t alloc_physical_page(void)
 {
     uint64_t flags = heap_irq_save();
     int found = 0;
     uint32_t addr = 0;
+    /* the highest free page: the heap grows up from below, and a page taken just above it would stop it while there is room elsewhere. Above
+     * alloc_cursor there is none free (free_physical_page moves it up) */
     if (!alloc_cursor || alloc_cursor > total_pages) alloc_cursor = total_pages;
-    for (uint32_t n = 0; n < total_pages; n++) {
-        uint32_t i = (alloc_cursor + total_pages - 1 - n) % total_pages;
-        if (!(page_bitmap[i / 32] & (1 << (i % 32)))) {
-            page_bitmap[i / 32] |= (1 << (i % 32));
-            used_pages++;
-            addr = i * PAGE_SIZE;
-            alloc_cursor = i ? i : total_pages;
-            found = 1;
-            break;
-        }
+    for (uint32_t i = alloc_cursor; i-- > 0;) {
+        if (i % 32 == 31 && page_bitmap[i / 32] == 0xFFFFFFFFu) { i -= 31; continue; }        /* 32 at a time where all are taken */
+        if (page_bitmap[i / 32] & (1u << (i % 32))) continue;
+        page_bitmap[i / 32] |= 1u << (i % 32);
+        used_pages++;
+        addr = i * PAGE_SIZE;
+        alloc_cursor = i ? i : 1;
+        found = 1;
+        break;
     }
     heap_irq_restore(flags);
-    if (!found) return 0;
+    if (!found) { out_of_pages(); return 0; }
     memset(P2V(addr), 0, PAGE_SIZE);
     return addr;
 }
@@ -244,6 +266,7 @@ void free_physical_page(uint32_t addr)
     }
     page_bitmap[page / 32] &= ~(1 << (page % 32));
     used_pages--;
+    if (page >= alloc_cursor) alloc_cursor = page + 1;       /* the next page asked for is this one: the highest */
     heap_irq_restore(flags);
 }
 
@@ -353,8 +376,10 @@ static void *heap_alloc(uint32_t size)
         for (uint32_t pg = first_page; clear && pg < last_page; pg++)
             if (page_bitmap[pg / 32] & (1u << (pg % 32))) clear = 0;
         if (!clear) {
+            static int said;
             heap_end = old_heap_end;
             heap_irq_restore(flags);
+            if (said < 8) { said++; serial_write("memory: the heap has no room to grow\n"); }
             return NULL;
         }
         for (uint32_t pg = first_page; pg < last_page; pg++) {

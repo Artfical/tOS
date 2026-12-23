@@ -47,6 +47,8 @@ typedef struct {
     char path[VFS_NAME_LEN];
     uint32_t offset;
     int flags;
+    uint32_t holder;                   /* the task that is using the file's place now (vfs_fd_hold), and how many times over */
+    int depth;
 } fd_entry_t;
 
 static mount_t mounts[VFS_MAX_MOUNTS];
@@ -345,7 +347,7 @@ int vfs_open(const char *path, int flags)
     for (int i = 0; i < VFS_GLOBAL_FDS; i++) {
         task_preempt_disable();                       /* (looking and taking in one go: another task may open a file at this moment) */
         int mine = !fd_table[i].used;
-        if (mine) fd_table[i].used = 1;
+        if (mine) { fd_table[i].used = 1; fd_table[i].depth = 0; }
         task_preempt_enable();
         if (mine) {
             fd_table[i].fd = fd;
@@ -360,6 +362,57 @@ int vfs_open(const char *path, int flags)
     }
     if (m->ops->close) m->ops->close(m->private_data, fd);
     return -1;
+}
+
+/* The threads of a program (and a program and its children) share an open file and its place. What takes more than one step - reading at an
+ * offset without moving the place, or reading and then moving it - is done by one task at a time; the others wait here. */
+void vfs_fd_hold(int fd)
+{
+    if (fd < 0 || fd >= VFS_GLOBAL_FDS) return;
+    uint32_t me = task_get_pid();
+    for (;;) {
+        task_preempt_disable();
+        fd_entry_t *f = &fd_table[fd];
+        task_t *h = f->depth ? task_by_pid(f->holder) : 0;
+        int mine = !f->depth || f->holder == me || !h || h->state == TASK_STATE_ZOMBIE;      /* (a task that was ended while it held it) */
+        if (mine) {
+            if (f->holder != me) f->depth = 0;
+            f->holder = me;
+            f->depth++;
+        }
+        task_preempt_enable();
+        if (mine) return;
+        task_yield();
+    }
+}
+
+void vfs_fd_release(int fd)
+{
+    if (fd < 0 || fd >= VFS_GLOBAL_FDS) return;
+    task_preempt_disable();
+    if (fd_table[fd].depth && fd_table[fd].holder == task_get_pid()) fd_table[fd].depth--;
+    task_preempt_enable();
+}
+
+/* reads or writes at an offset, leaving the file's place where it was; -2 = nothing to seek in */
+int vfs_pread(int fd, void *buf, uint32_t size, uint32_t offset)
+{
+    vfs_fd_hold(fd);
+    int cur = vfs_lseek(fd, 0, 1);
+    int n = cur < 0 || vfs_lseek(fd, offset, 0) < 0 ? -2 : vfs_read(fd, buf, size);
+    if (cur >= 0) vfs_lseek(fd, (uint32_t)cur, 0);
+    vfs_fd_release(fd);
+    return n;
+}
+
+int vfs_pwrite(int fd, const void *buf, uint32_t size, uint32_t offset)
+{
+    vfs_fd_hold(fd);
+    int cur = vfs_lseek(fd, 0, 1);
+    int n = cur < 0 || vfs_lseek(fd, offset, 0) < 0 ? -2 : vfs_write(fd, buf, size);
+    if (cur >= 0) vfs_lseek(fd, (uint32_t)cur, 0);
+    vfs_fd_release(fd);
+    return n;
 }
 
 int vfs_close(int fd)
@@ -378,7 +431,10 @@ int vfs_read(int fd, void *buf, uint32_t size)
     if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->read) return -1;
-    return m->ops->read(m->private_data, fd_table[fd].fd, buf, size);
+    vfs_fd_hold(fd);
+    int r = m->ops->read(m->private_data, fd_table[fd].fd, buf, size);
+    vfs_fd_release(fd);
+    return r;
 }
 
 int vfs_write(int fd, const void *buf, uint32_t size)
@@ -386,7 +442,11 @@ int vfs_write(int fd, const void *buf, uint32_t size)
     if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->write) return -1;
-    return m->ops->write(m->private_data, fd_table[fd].fd, buf, size);
+    vfs_fd_hold(fd);
+    if ((fd_table[fd].flags & VFS_APPEND) && m->ops->lseek) m->ops->lseek(m->private_data, fd_table[fd].fd, 0, VFS_SEEK_END);      /* O_APPEND: always at the end, also when another program wrote there since */
+    int r = m->ops->write(m->private_data, fd_table[fd].fd, buf, size);
+    vfs_fd_release(fd);
+    return r;
 }
 
 int vfs_lseek(int fd, uint32_t offset, int whence)
@@ -394,7 +454,10 @@ int vfs_lseek(int fd, uint32_t offset, int whence)
     if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->lseek) return -1;
-    return m->ops->lseek(m->private_data, fd_table[fd].fd, offset, whence);
+    vfs_fd_hold(fd);
+    int r = m->ops->lseek(m->private_data, fd_table[fd].fd, offset, whence);
+    vfs_fd_release(fd);
+    return r;
 }
 
 int vfs_ftruncate(int fd, uint32_t size)

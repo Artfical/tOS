@@ -67,6 +67,10 @@ int  vfs_open(const char *path, int flags);
 int  vfs_close(int fd);
 int  vfs_read(int fd, void *buf, uint32_t size);
 int  vfs_write(int fd, const void *buf, uint32_t size);
+void vfs_fd_hold(int fd);                /* several steps on an open file with no other task in between: hold, ..., release */
+void vfs_fd_release(int fd);
+int  vfs_pread(int fd, void *buf, uint32_t size, uint32_t offset);
+int  vfs_pwrite(int fd, const void *buf, uint32_t size, uint32_t offset);
 int  vfs_lseek(int fd, uint32_t offset, int whence);
 int  vfs_ftruncate(int fd, uint32_t size);
 int  vfs_readdir(const char *path, vfs_entry_t *entries, int max);

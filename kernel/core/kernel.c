@@ -111,7 +111,7 @@ static void parse_multiboot2(uint32_t mb_info_addr, uint32_t *mem_upper, uint32_
             struct multiboot2_tag_mmap *mmap = (struct multiboot2_tag_mmap *)tag;
             struct multiboot2_mmap_entry *entry = mmap->entries;
             while ((uintptr_t)entry < (uintptr_t)tag + tag->size) {
-                if (entry->type == 1 && entry->len > *mem_upper * 1024ULL) {
+                if (entry->type == 1 && entry->addr < 0x100000000ULL && entry->len > *mem_upper * 1024ULL) {      /* (what is above 4 GB is not used: the pages in between are devices) */
                     uint64_t end = entry->addr + entry->len;
                     if (end > *mem_upper * 1024ULL) {
                         *mem_upper = (uint32_t)(end / 1024);
