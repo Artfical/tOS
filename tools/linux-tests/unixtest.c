@@ -82,7 +82,7 @@ int main(void)
     int c = accept(s, NULL, NULL);
     CHECK(c >= 0, "accept");
     struct ucred cr; socklen_t cl = sizeof(cr);
-    CHECK(getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &cl) == 0 && cl == sizeof(cr) && cr.uid == 0, "SO_PEERCRED");
+    CHECK(getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &cl) == 0 && cl == sizeof(cr) && cr.uid == getuid() && cr.pid > 0 && cr.pid != getpid(), "SO_PEERCRED");
     struct sockaddr_un sn; socklen_t sl = sizeof(sn);
     CHECK(getsockname(s, (struct sockaddr *)&sn, &sl) == 0 && sn.sun_family == AF_UNIX && !strcmp(sn.sun_path, path), "getsockname of the listener is the path");
     write(c, "hello\n", 6);

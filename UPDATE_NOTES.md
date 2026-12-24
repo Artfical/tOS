@@ -7,6 +7,12 @@
 - The kernel's memory allocator is new. It looked through every block it had for each request, with interrupts off, and never joined blocks that were given back, so the system got slower and larger the longer it ran. Finding room now takes the same few steps however much is in use, and what is free goes back to the system.
 - More at once: 64 programs (40 before), 512 pipes, 256 sockets, and 512 descriptors watched with `epoll` in each program (32 before).
 
+## apps | Improved
+- Linux programs in a window (Firefox, LibreOffice, VLC, Geany, Wine) give their pictures to the screen through shared memory: in a test 6 times as many a second.
+
+## network | Added
+- Programs can ask which network interfaces there are and what addresses they have (`getifaddrs`, `if_nameindex`, `SIOCGIFCONF` and the like).
+
 ## disks | Fixed
 - SATA disks can be used. Their size was never asked, so nothing could be read from them.
 - NVMe disks are read and written correctly. An answer that took longer than some milliseconds was taken for the next command's.

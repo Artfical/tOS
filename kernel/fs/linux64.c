@@ -704,7 +704,7 @@ static uint64_t sys_munmap(uint64_t addr, uint64_t len)
 
 /* ---- System V shared memory (shmget, shmat, shmdt, shmctl): MIT-SHM, which cairo uses to give the X server a picture without sending it ---- */
 #define SYSV_SEGS 64
-typedef struct { int used, removed, key; uint32_t size, npages, nattch, mode; uint64_t *pg; uint32_t cpid; uint64_t ctime; } sysv_seg_t;
+typedef struct { int used, removed, key; uint32_t size, npages, nattch, mode, uid, gid; uint64_t *pg; uint32_t cpid; uint64_t ctime; } sysv_seg_t;
 static sysv_seg_t sysv[SYSV_SEGS];
 typedef struct { uint32_t pid; uint64_t addr; int seg; } sysv_att_t;
 static sysv_att_t sysv_att[256];
@@ -745,6 +745,7 @@ static uint64_t sys_shmget(int key, uint64_t size, uint32_t flg)
         g->pg[i] = ph;
     }
     g->used = 1; g->key = key; g->size = (uint32_t)size; g->mode = flg & 0777u; g->cpid = p ? p->pid : 0;
+    task_get_cred(&g->uid, &g->gid);
     return (uint64_t)(slot + 1);
 }
 
@@ -754,6 +755,9 @@ static uint64_t sys_shmat(int id, uint64_t addr, uint32_t flg)
     mm64_t *mm = mm_of(p);
     if (!mm || id < 1 || id > SYSV_SEGS || !sysv[id - 1].used) return (uint64_t)-EINVAL;
     sysv_seg_t *g = &sysv[id - 1];
+    uint32_t uid, gid, want = (flg & 0x1000u) ? 4 : 6;
+    task_get_cred(&uid, &gid);
+    if (uid && ((uid == g->uid ? g->mode >> 6 : gid == g->gid ? g->mode >> 3 : g->mode) & want) != want) return (uint64_t)-EACCES;
     uint64_t size = (uint64_t)g->npages * PAGE_SIZE, start;
     uint32_t prot = (flg & 0x1000u) ? PROT_READ : (PROT_READ | PROT_WRITE);                        /* SHM_RDONLY */
     if (addr) {
@@ -811,8 +815,8 @@ static uint64_t sys_shmctl(int id, int cmd, uint64_t buf)
         if (!lx_user_wr_ok(buf, 112)) return (uint64_t)-EFAULT;
         uint8_t b[112];
         memset(b, 0, sizeof b);
-        uint32_t mode = g->mode, uid = 0;
-        memcpy(b + 0, &g->key, 4); memcpy(b + 4, &uid, 4); memcpy(b + 8, &uid, 4); memcpy(b + 12, &uid, 4); memcpy(b + 16, &uid, 4);
+        uint32_t mode = g->mode;                                                                   /* (whose it is: the X server lets a client share only its own) */
+        memcpy(b + 0, &g->key, 4); memcpy(b + 4, &g->uid, 4); memcpy(b + 8, &g->gid, 4); memcpy(b + 12, &g->uid, 4); memcpy(b + 16, &g->gid, 4);
         memcpy(b + 20, &mode, 4);
         uint64_t sz = g->size, nat = g->nattch;
         memcpy(b + 48, &sz, 8); memcpy(b + 80, &g->cpid, 4); memcpy(b + 84, &g->cpid, 4); memcpy(b + 88, &nat, 8);
@@ -1227,6 +1231,11 @@ static uint64_t sys_msg(int send, int fd, uint64_t msg, uint32_t flags, register
             }
             off += (clen + 7) & ~7ull;
         }
+    }
+    if (!send && (flags & 0x22u) == 0x22u && lx_netlink_next(fd) >= 0) {                     /* MSG_PEEK | MSG_TRUNC: how long is it (`ip` asks first) */
+        int n = lx_netlink_next(fd);
+        ((uint32_t *)m)[12] = 0x20;
+        return n ? (uint64_t)n : (uint64_t)-EAGAIN;
     }
     if (!send) since = scm_read_pos(fd);
     uint64_t bad = 0;

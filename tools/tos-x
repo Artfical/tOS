@@ -1,8 +1,11 @@
 #!/system/pkg/busybox/bin/busybox sh
 # tos-x: start the X server in a window of the desktop (Xfbdev draws in /dev/fb0 and reads /dev/input/event0), then run the
 # program given (default: nothing: leave it running for other programs to use DISPLAY=:0)
-# MIT-SHM is off: pictures that GTK and Cairo send through shared memory arrive blank, over the socket they arrive.
+# Programs give their pictures to the server through shared memory (MIT-SHM), several times as fast as over the socket. On tOS before build 733 (uname -v:
+# "#733 tOS ...") the pictures could arrive blank: there it stays off.
 X=/system/pkg/xorg
+B=$(uname -v); B=${B#\#}; B=${B%% *}
+if [ "$B" -ge 733 ] 2>/dev/null; then NOSHM=; else NOSHM="-extension MIT-SHM"; fi
 mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
 # the desktop window shows one X server at a time: starting a program while another one is open ends the open one first. Its
 # program needs a moment to notice (LibreOffice hands a new start to a running copy of itself, and so would give the new program
@@ -21,7 +24,7 @@ if [ -f /tmp/.tos-x.pid ]; then
 fi
 echo $$ > /tmp/.tos-x.spid
 rm -f /tmp/.X11-unix/X0 /tmp/.tos-x.size /tmp/.tos-x.title /tmp/.tos-x.wm
-$X/bin/Xfbdev :0 -nolisten tcp -ac -extension MIT-SHM -mouse evdev,,device=/dev/input/event0 -keybd evdev,,device=/dev/input/event1 2>/tmp/Xfbdev.log &
+$X/bin/Xfbdev :0 -nolisten tcp -ac $NOSHM -mouse evdev,,device=/dev/input/event0 -keybd evdev,,device=/dev/input/event1 2>/tmp/Xfbdev.log &
 XPID=$!
 echo $XPID > /tmp/.tos-x.pid
 i=0

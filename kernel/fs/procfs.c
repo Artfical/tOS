@@ -11,6 +11,7 @@
 #include "scheduler.h"
 #include "ptrace.h"
 #include "linux_abi.h"
+#include "build.h"
 
 static int app(char *buf, int cap, int n, const char *s)
 {
@@ -169,7 +170,7 @@ static int procfs_gen_i(const char *path, char *b, int cap)
     uint32_t up = (uint32_t)(debugmon_uptime_ms64() / 10);                 /* hundredths of a second */
     if (!strcmp(s, "cpuinfo")) return gen_cpuinfo(b, cap);
     if (!strcmp(s, "meminfo")) return gen_meminfo(b, cap);
-    if (!strcmp(s, "version")) return app(b, cap, 0, "Linux version 3.2.0-tOS (tOS@artfical) (gcc 15.3.0) #1 SMP tOS\n");
+    if (!strcmp(s, "version")) { int n = app(b, cap, 0, "Linux version 3.17.0-tOS (tOS@artfical) (gcc 15.3.0) #"); n = app_u(b, cap, n, tos_build); return app(b, cap, n, " tOS\n"); }
     if (!strcmp(s, "cmdline")) return app(b, cap, 0, "tOS\n");
     if (!strcmp(s, "filesystems")) return app(b, cap, 0, "nodev\tramfs\nnodev\tproc\n\ttfs\n");
     if (!strcmp(s, "mounts")) return app(b, cap, 0, "rootfs / rootfs rw 0 0\nproc /proc proc rw 0 0\n");

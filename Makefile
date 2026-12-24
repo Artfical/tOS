@@ -271,6 +271,7 @@ KERNEL_OBJS = \
     kernel/display/taskmgr.o \
     kernel/display/fbconsole.o \
     kernel/net/net.o \
+    kernel/net/netif.o \
     kernel/net/nic.o \
     kernel/net/rtl8139.o \
     kernel/net/pcnet.o \

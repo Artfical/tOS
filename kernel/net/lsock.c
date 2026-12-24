@@ -6,13 +6,14 @@
 #include "tcp.h"
 #include "udp.h"
 #include "net.h"
+#include "netif.h"
 #include "string.h"
 #include "csprng.h"
 #include "memory.h"
 
 /*
- * Linux sockets over tOS's network stack, for ELF programs. AF_INET only (AF_UNIX, AF_INET6
- * and netlink answer "address family not supported", which glibc, Node and npm all handle):
+ * Linux sockets over tOS's network stack, for ELF programs: AF_INET, AF_UNIX streams, and AF_NETLINK for questions about the interfaces
+ * (netif.c). AF_INET6 answers "address family not supported", which glibc, Node and npm all handle.
  *   SOCK_STREAM - a TCP connection (kernel/net/tcp.c, its non-blocking calls)
  *   SOCK_DGRAM  - UDP on a port of its own (one waiting datagram, as udp.c keeps them)
  * Addresses are struct sockaddr_in: family, port (big-endian), then the IPv4 address, whose
@@ -56,20 +57,31 @@ typedef struct {
     /* AF_UNIX: a byte ring of its own for what the other end sent, and the other end */
     int      un;                /* 1: AF_UNIX stream */
     int      un_peer;           /* the other end's index, -1 when there is none (never connected, or it closed) */
+    uint32_t un_pid, un_uid, un_gid;    /* who made it, and once it is connected who is at the other end (SO_PEERCRED) */
     int      un_was_conn;       /* it was connected once (so a lost peer reads as end of file) */
     uint8_t *un_rx;
     uint32_t un_head, un_len;
     uint64_t un_total;          /* bytes ever put into the ring */
+    int      nl;                /* 1: AF_NETLINK; un_rx holds the answers not read yet, each after its length (4 bytes), un_len bytes in all */
+    uint32_t nl_pid;
     int      un_bl[8], un_bl_n; /* listening: connections waiting to be accepted (sockets already made) */
     char     un_path[108];
     uint32_t un_seq;            /* when it was bound (the newest listener of a path wins) */
 } lsock_t;
 
 #define UN_RING 65536u
+#define NL_ROOM 16384u
 static uint32_t un_seq_counter;
 
 static lsock_t socks[LSOCK_MAX];
 static int open_count;
+
+static void cred(lsock_t *k)
+{
+    task_t *t = task_current();
+    k->un_pid = t ? t->thread_group : 0;
+    task_get_cred(&k->un_uid, &k->un_gid);
+}
 
 static lsock_t *get(int s)
 {
@@ -123,7 +135,6 @@ static int udp_port(lsock_t *k)
 
 int lsock_create(int domain, int type, int protocol)
 {
-    (void)protocol;
     int kind = type & 0xF;
     if (domain == 1) {                                          /* AF_UNIX: streams (and seqpackets, as streams) */
         if (kind != 1 && kind != 5) return -E_AFNOSUPPORT;
@@ -132,6 +143,19 @@ int lsock_create(int domain, int type, int protocol)
             memset(&socks[i], 0, sizeof(socks[i]));
             socks[i].used = 1; socks[i].refs = 1; socks[i].stream = 1; socks[i].tcp = -1;
             socks[i].un = 1; socks[i].un_peer = -1;
+            cred(&socks[i]);
+            open_count++;
+            return i;
+        }
+        return -E_MFILE;
+    }
+    if (domain == 16) {                                         /* AF_NETLINK: NETLINK_ROUTE only */
+        if (protocol != 0) return -93;                          /* EPROTONOSUPPORT */
+        for (int i = 0; i < LSOCK_MAX; i++) {
+            if (socks[i].used) continue;
+            memset(&socks[i], 0, sizeof(socks[i]));
+            socks[i].used = 1; socks[i].refs = 1; socks[i].tcp = -1; socks[i].nl = 1;
+            socks[i].nl_pid = 0x10000u + (uint32_t)i;
             open_count++;
             return i;
         }
@@ -172,6 +196,7 @@ void lsock_close(int s)
         scm_drop(SCM_KEY_SOCK + s);              /* descriptors on their way to it go nowhere: kept, the other end of a pipe among them never saw it close */
         return;
     }
+    if (k->nl) free(k->un_rx);
     if (k->tcp >= 0) tcp_release(k->tcp);
     if (!k->stream && k->lport) udp_close(k->lport);
     memset(k, 0, sizeof(*k));
@@ -182,6 +207,7 @@ int lsock_bind(int s, const uint8_t *addr, uint32_t len)
 {
     lsock_t *k = get(s);
     if (!k) return -E_INVAL;
+    if (k->nl) { uint32_t want = 0; if (len >= 8) memcpy(&want, addr + 4, 4); if (want) k->nl_pid = want; return 0; }
     if (k->un) return -E_INVAL;                     /* lsock_unix_bind() does these */
     uint32_t ip; uint16_t port;
     int r = parse_addr(addr, len, &ip, &port);
@@ -258,6 +284,7 @@ int lsock_connect_start(int s, const uint8_t *addr, uint32_t len)
 {
     lsock_t *k = get(s);
     if (!k) return -E_INVAL;
+    if (k->nl) return 0;
     if (k->un) return -E_AFNOSUPPORT;
     uint32_t ip; uint16_t port;
     int r = parse_addr(addr, len, &ip, &port);
@@ -304,6 +331,14 @@ int lsock_send(int s, const uint8_t *data, uint32_t len, const uint8_t *to, uint
 {
     lsock_t *k = get(s);
     if (!k) return -E_INVAL;
+    if (k->nl) {                                                /* a question: the answer is there at once */
+        if (!k->un_rx) { k->un_rx = malloc(NL_ROOM); if (!k->un_rx) return -E_NOBUFS; }
+        if (NL_ROOM - k->un_len < 64) return -E_NOBUFS;
+        int n = netlink_answer(data, len, k->nl_pid, k->un_rx + k->un_len + 4, NL_ROOM - k->un_len - 4);
+        if (n < 0) return -E_NOBUFS;
+        if (n) { memcpy(k->un_rx + k->un_len, &n, 4); k->un_len += 4 + (((uint32_t)n + 3) & ~3u); }
+        return (int)len;
+    }
     if (k->un) {
         if (k->un_peer < 0 || k->shut_wr) return k->un_was_conn || k->shut_wr ? -E_PIPE : -E_DESTADDRREQ;
         lsock_t *q = &socks[k->un_peer];
@@ -347,6 +382,16 @@ int lsock_recv(int s, uint8_t *buf, uint32_t len, uint8_t *from, uint32_t *froml
 {
     lsock_t *k = get(s);
     if (!k) return -E_INVAL;
+    if (k->nl) {                                                /* one answer; what does not fit in buf is lost (peek: how long it is stays to be seen) */
+        if (!k->un_len) return -E_AGAIN;
+        uint32_t n, room;
+        memcpy(&n, k->un_rx, 4);
+        memcpy(buf, k->un_rx + 4, n < len ? n : len);
+        if (from && fromlen) { memset(from, 0, 12); from[0] = 16; *fromlen = 12; }
+        room = 4 + ((n + 3) & ~3u);
+        if (!peek) { memmove(k->un_rx, k->un_rx + room, k->un_len - room); k->un_len -= room; }
+        return (int)(n < len ? n : len);
+    }
     if (k->listening) return -E_NOTCONN;          /* a socket that only accepts has nothing to receive (Python's ssl asks) */
     if (k->un) {
         if (k->un_len) {
@@ -389,6 +434,7 @@ uint32_t lsock_ready(int s)
 {
     lsock_t *k = get(s);
     if (!k) return 0x10;                                          /* EPOLLHUP */
+    if (k->nl) return 0x004 | (k->un_len ? 0x001 : 0);
     uint32_t r = 0;
     if (k->un) {
         if (k->listening) return k->un_bl_n ? 0x001 : 0;
@@ -430,8 +476,8 @@ int lsock_getsockopt(int s, int level, int name, int *value)
     if (level == 1) {                                            /* SOL_SOCKET */
         switch (name) {
         case 4:  *value = k->err; k->err = 0; return 0;           /* SO_ERROR */
-        case 3:  *value = k->stream ? 1 : 2; return 0;            /* SO_TYPE */
-        case 39: *value = k->un ? 1 : 2; return 0;                 /* SO_DOMAIN */
+        case 3:  *value = k->nl ? 3 : k->stream ? 1 : 2; return 0; /* SO_TYPE */
+        case 39: *value = k->nl ? 16 : k->un ? 1 : 2; return 0;                 /* SO_DOMAIN */
         case 7:  case 8: *value = 64 * 1024; return 0;            /* SO_SNDBUF, SO_RCVBUF */
         default: *value = 0; return 0;
         }
@@ -444,6 +490,13 @@ int lsock_name(int s, int peer, uint8_t *addr, uint32_t *len)
 {
     lsock_t *k = get(s);
     if (!k) return -E_INVAL;
+    if (k->nl) {
+        uint8_t a[12] = { 16 };
+        if (!peer) memcpy(a + 4, &k->nl_pid, 4);
+        memcpy(addr, a, *len < 12 ? *len : 12);
+        *len = 12;
+        return 0;
+    }
     if (k->un) {
         uint8_t a[112]; memset(a, 0, sizeof(a)); a[0] = 1;
         uint32_t total = 2;
@@ -526,6 +579,24 @@ int lsock_unix_pair(int *a, int *b)
     return 0;
 }
 
+int lsock_unix_peer_cred(int s, uint32_t *pid_uid_gid)
+{
+    lsock_t *k = get(s);
+    if (!k || !k->un || !k->un_was_conn) return -E_NOTCONN;
+    pid_uid_gid[0] = k->un_pid; pid_uid_gid[1] = k->un_uid; pid_uid_gid[2] = k->un_gid;
+    return 0;
+}
+
+/* the next netlink answer's length (0: none yet), -1 when it is another kind of socket */
+int lsock_netlink_next(int s)
+{
+    lsock_t *k = get(s);
+    int n = 0;
+    if (!k || !k->nl) return -1;
+    if (k->un_len) memcpy(&n, k->un_rx, 4);
+    return n;
+}
+
 void lsock_unix_pos(int s, uint64_t *written, uint64_t *read)
 {
     lsock_t *k = get(s);
@@ -573,6 +644,8 @@ int lsock_unix_connect(int s, const char *abs_path)
     memset(sv, 0, sizeof(*sv));
     sv->used = 1; sv->refs = 1; sv->stream = 1; sv->tcp = -1; sv->un = 1;
     sv->un_peer = ci; sv->un_was_conn = 1;
+    cred(sv);
+    k->un_pid = l->un_pid; k->un_uid = l->un_uid; k->un_gid = l->un_gid;
     strcpy(sv->un_path, l->un_path);
     open_count++;
     k->un_peer = c; k->un_was_conn = 1;

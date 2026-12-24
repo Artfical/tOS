@@ -40,6 +40,8 @@
 #include "csprng.h"
 #include "gdt.h"
 #include "lsock.h"
+#include "build.h"
+#include "netif.h"
 #include "net.h"
 #include "fsbridge.h"
 
@@ -535,6 +537,12 @@ int scm_begin(int sock_fd, uint32_t flags, uint32_t *room)
         if (linux_signal_waiting()) return -EINTR;
         task_yield();
     }
+}
+
+int lx_netlink_next(int fd)
+{
+    int s = sock_of_fwd(proc_current(), fd);
+    return s < 0 ? -1 : lsock_netlink_next(s);
 }
 
 int scm_passed(int sock_fd, uint64_t since)
@@ -1133,7 +1141,9 @@ static uint32_t linux_sockcall(int call, const uint64_t *v)
         int val = 0;
         if (v[1] == 1 && v[2] == 17 && lsock_is_unix(s)) {              /* SO_PEERCRED: pid, uid, gid of the other end */
             if (cap < 12 || !user_wr_ok(v[3], 12)) return (uint32_t)-EINVAL;
-            uint32_t cr[3] = { p->pid, 0, 0 };
+            uint32_t cr[3];
+            int e = lsock_unix_peer_cred(s, cr);
+            if (e < 0) return (uint32_t)e;
             memcpy((void *)(uintptr_t)v[3], cr, 12);
             *(uint32_t *)(uintptr_t)v[4] = 12;
             return 0;
@@ -1520,6 +1530,30 @@ static uint32_t linux_ioctl(int fd, uint32_t req, uint64_t arg)
             int r = pty_ioctl(pn, ps, req, arg, user_wr_ok, user_range_ok);
             if (r != 1) return (uint32_t)r;
         }
+    }
+    if ((req & 0xFFFFFF00u) == 0x8900u && sock_of(p, fd) >= 0) {      /* SIOCGIF*: the network interfaces */
+        int wide = p->mm64 != 0;
+        if (req == 0x8912) {                     /* SIOCGIFCONF */
+            uint32_t one = wide ? 40 : 32, size = 0, room;
+            uint64_t list = 0;
+            uint8_t ifr[40];
+            if (!user_wr_ok(arg, wide ? 16 : 8)) return (uint32_t)-EFAULT;
+            memcpy(&room, (const void *)(uintptr_t)arg, 4);
+            memcpy(&list, (const void *)(uintptr_t)(arg + (wide ? 8 : 4)), wide ? 8 : 4);
+            for (int i = 0; netif_conf(i, ifr, one); i++) {
+                if (list && size + one > room) break;
+                if (list) { if (!user_wr_ok(list + size, one)) return (uint32_t)-EFAULT; memcpy((void *)(uintptr_t)(list + size), ifr, one); }
+                size += one;
+            }
+            memcpy((void *)(uintptr_t)arg, &size, 4);
+            return 0;
+        }
+        if (!user_wr_ok(arg, 32)) return (uint32_t)-EFAULT;
+        uint8_t ifr[32];
+        memcpy(ifr, (const void *)(uintptr_t)arg, 32);
+        int r = netif_ioctl(req, ifr);
+        if (r == 0) memcpy((void *)(uintptr_t)arg, ifr, 32);
+        return (uint32_t)r;
     }
     if (fd <= 2 && req != 0x5421) {              /* the terminal: termios, window size, process group */
         int r = tty_ioctl(req, arg, user_wr_ok, user_range_ok);
@@ -3587,7 +3621,9 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             strcpy(info.release, "3.17.0-tOS");
             proc_t *up = proc_current();
             int is64 = up && up->linux_abi == 2;                     /* a 64-bit program is told it runs on x86_64 */
-            strcpy(info.version, is64 ? "tOS Linux-x86_64 ABI" : "tOS Linux-i386 ABI");
+            strcpy(info.version, "#");                               /* the build, as Linux has it there (tos-x goes by it) */
+            sprintf_u32(info.version + 1, tos_build);
+            strcat(info.version, is64 ? " tOS Linux-x86_64 ABI" : " tOS Linux-i386 ABI");
             strcpy(info.machine, is64 ? "x86_64" : "i686");
             strcpy(info.domainname, "localdomain");
             memcpy((void *)(uintptr_t)a, &info, sizeof(info));

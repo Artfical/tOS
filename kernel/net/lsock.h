@@ -32,6 +32,8 @@ int      lsock_unix_connect(int s, const char *abs_path);    /* 0, or -ECONNREFU
 int      lsock_unix_pair(int *a, int *b);     /* two connected AF_UNIX sockets (socketpair): 0, or an error */
 void     lsock_unix_pos(int s, uint64_t *written, uint64_t *read);
 uint32_t lsock_unix_room(int s);             /* how much can be sent now (1 where sending says what is wrong) */
+int      lsock_unix_peer_cred(int s, uint32_t *pid_uid_gid);
+int      lsock_netlink_next(int s);
 int      lsock_unix_peer(int s);              /* the socket on the other end, or -1 */
 void     lsock_pump(void);                    /* moves the network along, if any socket is open */
 

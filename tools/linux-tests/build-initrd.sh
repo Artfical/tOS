@@ -19,6 +19,7 @@ gcc -O2 -static "$here/srvtest.c" -o "$w/programs/srvtest" 2>/dev/null
 gcc -O2 -static "$here/ptytest.c" -o "$w/programs/ptytest" 2>/dev/null
 gcc -O2 -static "$here/scmtest.c" -o "$w/programs/scmtest" 2>/dev/null
 gcc -O2 -static -pthread "$here/scmorder.c" -o "$w/programs/scmorder" 2>/dev/null
+gcc -O2 -static "$here/iftest.c" -o "$w/programs/iftest" 2>/dev/null
 gcc -O2 -static "$here/locktest.c" -o "$w/programs/locktest" 2>/dev/null
 gcc -O2 -static "$here/looptest.c" -o "$w/programs/looptest" 2>/dev/null
 gcc -O2 -static "$here/proctest.c" -o "$w/programs/proctest" 2>/dev/null

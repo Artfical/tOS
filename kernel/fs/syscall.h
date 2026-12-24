@@ -13,6 +13,7 @@ uint32_t scm_room(int key, uint64_t pos);                                 /* how
 int scm_begin(int sock_fd, uint32_t flags, uint32_t *room);                /* waits until something can be written; then no other task runs until task_preempt_enable() */
 int scm_passed(int sock_fd, uint64_t since);                              /* has a message with descriptors been read to its end since then? */
 void scm_drop(int key);
+int lx_netlink_next(int fd);                                              /* the length of the next netlink answer (0: none); -1: not such a socket */
 #define SCM_KEY_SOCK 1000                                                 /* the stream's key: a pipe's index, or this + the socket's */
 
 #define SYS_EXIT    1
