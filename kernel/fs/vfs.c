@@ -64,6 +64,7 @@ static int denied_flag;                /* the last refusal was a permission refu
 int vfs_denied(void) { return denied_flag; }
 
 static void abspath_into(const char *path, char *out);
+static void squeeze_slashes(char *b);
 static char *vfs_abspath_raw(const char *path, char *buf);
 
 int vfs_init(void)
@@ -178,6 +179,41 @@ static mount_t *find_mount(const char *path)
     return best;
 }
 
+/* A disk's file system does one thing at a time. The drivers have locks of their own for a sector or a command, but taking a free block is reading the
+ * map, marking it and writing it back, and two programs doing that at once (one waits for the disk, the other goes on) got the same block. One lock for
+ * all of them: they share the controllers and the sector cache too. The file system in memory needs none (ramfs.c); it is the one without private data. */
+static uint32_t fs_holder;
+static int fs_depth;
+
+static void fs_lock(mount_t *m)
+{
+    if (!m->private_data || !task_current()) return;
+    uint32_t me = task_get_pid();
+    for (;;) {
+        task_preempt_disable();
+        task_t *h = fs_depth ? task_by_pid(fs_holder) : 0;
+        int mine = !fs_depth || fs_holder == me || !h || h->state == TASK_STATE_ZOMBIE;
+        if (mine) {
+            if (fs_holder != me) fs_depth = 0;
+            fs_holder = me;
+            fs_depth++;
+        }
+        task_preempt_enable();
+        if (mine) return;
+        task_yield();
+    }
+}
+
+static void fs_unlock(mount_t *m)
+{
+    if (!m->private_data || !task_current()) return;
+    task_preempt_disable();
+    if (fs_depth && fs_holder == task_get_pid()) fs_depth--;
+    task_preempt_enable();
+}
+
+#define FS_CALL(m, call) ({ fs_lock(m); int rc_ = (call); fs_unlock(m); rc_; })
+
 /* The mount that serves `abs`, following bind mounts: abs is rewritten to the
  * path inside the real mount. */
 static mount_t *resolve_mount(char *abs)
@@ -208,10 +244,7 @@ static const char *strip_mount(const char *path, mount_t *m)
 
 static void abspath_into(const char *path, char *out)
 {
-    const char *r = vfs_abspath(path);
-    int i = 0;
-    while (r[i] && i < VFS_NAME_LEN - 1) { out[i] = r[i]; i++; }
-    out[i] = 0;
+    squeeze_slashes(vfs_abspath_raw(path, out));             /* (into the caller's own room: another task may be making a path at this moment) */
 }
 
 /* ---------- permissions ---------- */
@@ -234,7 +267,7 @@ static int stat_abs(mount_t *m, const char *abs, vfs_entry_t *e)
 {
     if (!m->ops || !m->ops->stat) return -1;
     memset(e, 0, sizeof(*e));
-    int rc = m->ops->stat(m->private_data, strip_mount(abs, m), e);
+    int rc = FS_CALL(m, m->ops->stat(m->private_data, strip_mount(abs, m), e));
     if (rc == 0) synth_owner(m, e);
     return rc;
 }
@@ -311,7 +344,7 @@ static void own_new(mount_t *m, const char *abs, int is_dir)
 {
     if (!has_perms(m) || !m->ops->setattr) return;
     uint32_t base = is_dir ? 0777u : 0666u;
-    m->ops->setattr(m->private_data, strip_mount(abs, m), base & ~perm_umask(), auth_uid(), auth_gid());
+    (void)FS_CALL(m, m->ops->setattr(m->private_data, strip_mount(abs, m), base & ~perm_umask(), auth_uid(), auth_gid()));
 }
 
 /* ---------- operations ---------- */
@@ -340,7 +373,7 @@ int vfs_open(const char *path, int flags)
             created = 1;
         }
     }
-    int fd = m->ops->open(m->private_data, sub, flags);
+    int fd = FS_CALL(m, m->ops->open(m->private_data, sub, flags));
     if (fd < 0) return -1;
     if (created) own_new(m, abs, 0);
 
@@ -360,7 +393,7 @@ int vfs_open(const char *path, int flags)
             return i;
         }
     }
-    if (m->ops->close) m->ops->close(m->private_data, fd);
+    if (m->ops->close) (void)FS_CALL(m, m->ops->close(m->private_data, fd));
     return -1;
 }
 
@@ -421,7 +454,7 @@ int vfs_close(int fd)
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     int ret = 0;
     if (m->ops && m->ops->close)
-        ret = m->ops->close(m->private_data, fd_table[fd].fd);
+        ret = FS_CALL(m, m->ops->close(m->private_data, fd_table[fd].fd));
     fd_table[fd].used = 0;
     return ret;
 }
@@ -432,7 +465,7 @@ int vfs_read(int fd, void *buf, uint32_t size)
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->read) return -1;
     vfs_fd_hold(fd);
-    int r = m->ops->read(m->private_data, fd_table[fd].fd, buf, size);
+    int r = FS_CALL(m, m->ops->read(m->private_data, fd_table[fd].fd, buf, size));
     vfs_fd_release(fd);
     return r;
 }
@@ -443,8 +476,8 @@ int vfs_write(int fd, const void *buf, uint32_t size)
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->write) return -1;
     vfs_fd_hold(fd);
-    if ((fd_table[fd].flags & VFS_APPEND) && m->ops->lseek) m->ops->lseek(m->private_data, fd_table[fd].fd, 0, VFS_SEEK_END);      /* O_APPEND: always at the end, also when another program wrote there since */
-    int r = m->ops->write(m->private_data, fd_table[fd].fd, buf, size);
+    if ((fd_table[fd].flags & VFS_APPEND) && m->ops->lseek) (void)FS_CALL(m, m->ops->lseek(m->private_data, fd_table[fd].fd, 0, VFS_SEEK_END));      /* O_APPEND: always at the end, also when another program wrote there since */
+    int r = FS_CALL(m, m->ops->write(m->private_data, fd_table[fd].fd, buf, size));
     vfs_fd_release(fd);
     return r;
 }
@@ -455,7 +488,7 @@ int vfs_lseek(int fd, uint32_t offset, int whence)
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->lseek) return -1;
     vfs_fd_hold(fd);
-    int r = m->ops->lseek(m->private_data, fd_table[fd].fd, offset, whence);
+    int r = FS_CALL(m, m->ops->lseek(m->private_data, fd_table[fd].fd, offset, whence));
     vfs_fd_release(fd);
     return r;
 }
@@ -465,7 +498,7 @@ int vfs_ftruncate(int fd, uint32_t size)
     if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->truncate) return -2;
-    return m->ops->truncate(m->private_data, fd_table[fd].fd, size);
+    return FS_CALL(m, m->ops->truncate(m->private_data, fd_table[fd].fd, size));
 }
 
 int vfs_fd_get_path(int fd, char *buf, uint32_t size)
@@ -503,7 +536,7 @@ int vfs_readdir(const char *path, vfs_entry_t *entries, int max)
     if (!m || !m->ops || !m->ops->readdir) return -1;
     if (!may_access(m, abs, VFS_ACC_R)) return -1;
     if (procfs_is(abs)) { int pn = procfs_readdir(abs, entries, max); if (pn >= 0) return pn; }
-    int n = m->ops->readdir(m->private_data, strip_mount(abs, m), entries, max);
+    int n = FS_CALL(m, m->ops->readdir(m->private_data, strip_mount(abs, m), entries, max));
     if (n > 0 && m->synth) for (int i = 0; i < n; i++) synth_owner(m, &entries[i]);
     return n;
 }
@@ -516,7 +549,7 @@ int vfs_mkdir(const char *path, uint32_t mode)
     mount_t *m = resolve_mount(abs);
     if (!m || !m->ops || !m->ops->mkdir) return -1;
     if (!may_change_dir(m, abs)) return -1;
-    int rc = m->ops->mkdir(m->private_data, strip_mount(abs, m), mode);
+    int rc = FS_CALL(m, m->ops->mkdir(m->private_data, strip_mount(abs, m), mode));
     if (rc == 0) own_new(m, abs, 1);
     return rc;
 }
@@ -542,7 +575,7 @@ int vfs_unlink(const char *path)
     mount_t *m = resolve_mount(abs);
     if (!m || !m->ops || !m->ops->unlink) return -1;
     if (vfs_check_remove(path) != 0) return -1;
-    return m->ops->unlink(m->private_data, strip_mount(abs, m));
+    return FS_CALL(m, m->ops->unlink(m->private_data, strip_mount(abs, m)));
 }
 
 static int vfs_stat_abs(char *abs, vfs_entry_t *entry)
@@ -550,7 +583,7 @@ static int vfs_stat_abs(char *abs, vfs_entry_t *entry)
     mount_t *m = resolve_mount(abs);
     if (!m || !m->ops || !m->ops->stat) return -1;
     if (has_perms(m) && !auth_is_root() && !walk_ok(m, abs)) return -1;
-    int rc = m->ops->stat(m->private_data, strip_mount(abs, m), entry);
+    int rc = FS_CALL(m, m->ops->stat(m->private_data, strip_mount(abs, m), entry));
     if (rc == 0) synth_owner(m, entry);
     return rc;
 }
@@ -612,7 +645,7 @@ int vfs_rename(const char *old, const char *new_path)
     if (!may_change_dir(m, abs_old) || !sticky_ok(m, abs_old) || !may_change_dir(m, abs_new)) return -1;
     if (perm_guard_system(orig_old, "move") != 0) return -1;
     if (vfs_exists(orig_new) && perm_guard_system(orig_new, "replace") != 0) return -1;
-    return m->ops->rename(m->private_data, strip_mount(abs_old, m), strip_mount(abs_new, m2));
+    return FS_CALL(m, m->ops->rename(m->private_data, strip_mount(abs_old, m), strip_mount(abs_new, m2)));
 }
 
 int vfs_symlink(const char *target, const char *path)
@@ -624,7 +657,7 @@ int vfs_symlink(const char *target, const char *path)
     if (!m || !m->ops || !m->ops->symlink) return -1;
     if (!may_change_dir(m, abs)) return -1;
     /* no own_new here: it chmods by path, and following the new link would chmod its target instead of the link */
-    return m->ops->symlink(m->private_data, target, strip_mount(abs, m));
+    return FS_CALL(m, m->ops->symlink(m->private_data, target, strip_mount(abs, m)));
 }
 
 int vfs_readlink(const char *path, char *buf, uint32_t size)
@@ -635,7 +668,7 @@ int vfs_readlink(const char *path, char *buf, uint32_t size)
     abspath_into(path, abs);
     mount_t *m = resolve_mount(abs);
     if (!m || !m->ops || !m->ops->readlink || !may_access(m, abs, VFS_ACC_R)) return -1;
-    return m->ops->readlink(m->private_data, strip_mount(abs, m), buf, size);
+    return FS_CALL(m, m->ops->readlink(m->private_data, strip_mount(abs, m), buf, size));
 }
 
 int vfs_chmod(const char *path, uint32_t mode)
@@ -649,7 +682,7 @@ int vfs_chmod(const char *path, uint32_t mode)
     vfs_entry_t e;
     if (stat_abs(m, abs, &e) != 0) return -1;
     if (!auth_is_root() && auth_uid() != e.uid) { denied_flag = 1; return -1; }
-    return m->ops->setattr(m->private_data, strip_mount(abs, m), mode & 07777, VFS_KEEP, VFS_KEEP);
+    return FS_CALL(m, m->ops->setattr(m->private_data, strip_mount(abs, m), mode & 07777, VFS_KEEP, VFS_KEEP));
 }
 
 int vfs_chown(const char *path, uint32_t uid, uint32_t gid)
@@ -667,7 +700,7 @@ int vfs_chown(const char *path, uint32_t uid, uint32_t gid)
         if (auth_uid() != e.uid || (uid != VFS_KEEP && uid != e.uid) ||
             (gid != VFS_KEEP && gid != auth_gid() && !auth_in_gid(auth_uid(), gid))) { denied_flag = 1; return -1; }
     }
-    return m->ops->setattr(m->private_data, strip_mount(abs, m), VFS_KEEP, uid, gid);
+    return FS_CALL(m, m->ops->setattr(m->private_data, strip_mount(abs, m), VFS_KEEP, uid, gid));
 }
 
 int vfs_chmod_supported(const char *path)
@@ -759,7 +792,13 @@ static void squeeze_slashes(char *b)
 
 char *vfs_abspath(const char *path)
 {
-    static char buf[VFS_NAME_LEN];
+    /* a few in turn: with one, a task that was switched away from before it had read its path went on with the path of another task (an installation
+     * stopped with "could not write", now and then) */
+    static char bufs[16][VFS_NAME_LEN];
+    static unsigned turn;
+    task_preempt_disable();
+    char *buf = bufs[turn++ % 16];
+    task_preempt_enable();
     char *res = vfs_abspath_raw(path, buf);
     squeeze_slashes(res);
     return res;

@@ -181,7 +181,7 @@ void cmd_which(int argc, char **args)
 void cmd_env(int argc, char **args)
 {
     (void)argc; (void)args;
-    terminal_writestring("TERM=vt100\n");
+    terminal_writestring("TERM=xterm-256color\n");
     terminal_writestring("SHELL=/bin/sh\n");
     terminal_writestring("USER=root\n");
     terminal_writestring("HOME=/\n");

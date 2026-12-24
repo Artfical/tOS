@@ -119,8 +119,8 @@ static char *read_whole(const char *path, uint32_t *len)
 static int write_whole(const char *path, const void *data, uint32_t len)
 {
     if (fsbridge_exists(path)) fsbridge_delete(path);
-    if (fsbridge_create(path) != 0) return -1;
-    if (len && fsbridge_write(path, data, len, 0) != (int)len) return -1;
+    if (fsbridge_create(path) != 0) { serial_write("tpkg: no new file "); serial_write(path); serial_write("\n"); return -1; }
+    if (len && fsbridge_write(path, data, len, 0) != (int)len) { serial_write("tpkg: no room for the contents of "); serial_write(path); serial_write("\n"); return -1; }
     return 0;
 }
 
@@ -515,18 +515,30 @@ static uint8_t *gunzip(const uint8_t *g, uint32_t n, uint32_t *out_len)
 static int untar(const uint8_t *t, uint32_t n, const char *dest)
 {
     int files = 0;
+    const uint8_t *longname = 0;                      /* GNU tar: the next entry's name, when it is longer than the header has room for */
+    uint32_t longlen = 0;
     for (uint32_t at = 0; at + 512 <= n;) {
         const uint8_t *h = t + at;
         if (!h[0]) break;
         uint32_t size = 0;
         for (int i = 124; i < 136; i++) if (h[i] >= '0' && h[i] <= '7') size = size * 8 + (uint32_t)(h[i] - '0');
+        if (h[156] == 'L') {
+            if (at + 512 + size > n) return -1;
+            longname = h + 512; longlen = size;
+            at += 512 + ((size + 511) & ~511u);
+            continue;
+        }
         char name[VFS_NAME_LEN];
         int k = 0;
-        if (!memcmp(h + 257, "ustar", 5) && h[345]) {
+        if (longname) {
+            while ((uint32_t)k < longlen && longname[k] && k < VFS_NAME_LEN - 1) { name[k] = (char)longname[k]; k++; }
+            if ((uint32_t)k < longlen && longname[k]) { terminal_writestring("tpkg: a path in the package is too long\n"); return -1; }
+        } else if (!memcmp(h + 257, "ustar\0", 6) && h[345]) {
             for (int i = 0; i < 155 && h[345 + i] && k < VFS_NAME_LEN - 2; i++) name[k++] = (char)h[345 + i];
             name[k++] = '/';
         }
-        for (int i = 0; i < 100 && h[i] && k < VFS_NAME_LEN - 1; i++) name[k++] = (char)h[i];
+        if (!longname) for (int i = 0; i < 100 && h[i] && k < VFS_NAME_LEN - 1; i++) name[k++] = (char)h[i];
+        longname = 0;
         name[k] = 0;
         char *nm = name;
         while (nm[0] == '.' && nm[1] == '/') nm += 2;

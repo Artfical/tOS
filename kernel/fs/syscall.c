@@ -1251,11 +1251,18 @@ static int dsp_ioctl(uint32_t req, uint64_t arg)
     return -ENOTTY;
 }
 
+/* is this one of 0, 1 and 2 the terminal still (not closed)? */
+static int console_open(int fd)
+{
+    proc_t *p = proc_current();
+    return p && !(p->std_closed & (1u << fd));
+}
+
 static uint32_t fd_ready(proc_t *p, int fd)
 {
-    fd = fd_xlate(p, fd);
-    if (fd == 1 || fd == 2) return LINUX_EPOLLOUT;
-    if (fd == 0) return tty_ready() ? LINUX_EPOLLIN : 0;       /* the terminal has input */
+    if (p && fd >= 3 && fd - 3 < PROC_MAX_FDS && PROC_FD_IS_CONSOLE(p->fd[fd - 3])) fd = 0;      /* a dup of the terminal stays the terminal, also when 0 itself is something else by now (tmux) */
+    else fd = fd_xlate(p, fd);
+    if (fd >= 0 && fd <= 2) return LINUX_EPOLLOUT | (tty_ready() ? LINUX_EPOLLIN : 0);       /* the terminal takes output, and has input */
     int is_write = 0;
     int pi = proc_pipe_endpoint(p, fd, &is_write);
     if (pi >= 0 && spair_of(p, fd)) {
@@ -2855,10 +2862,10 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             char *buf = (char *)(uintptr_t)b;
             if (count <= 0) return 0;
             if (!user_wr_ok(b, (uint32_t)count)) return (uint32_t)-EFAULT;
-            if (fd == 0) {
+            if (fd == 0 || ((fd == 1 || fd == 2) && console_open(fd))) {
                 /* the terminal: cooked lines or raw bytes, whatever its program set with termios */
                 proc_t *rp = proc_current();
-                return (uint32_t)tty_read((uint8_t *)buf, (uint32_t)count, rp && (rp->std_flags[0] & 0x800u));
+                return (uint32_t)tty_read((uint8_t *)buf, (uint32_t)count, rp && (rp->std_flags[fd] & 0x800u));
             }
             proc_t *p = proc_current();
             if (p && fd >= 3 && fd - 3 < PROC_MAX_FDS && p->fd[fd - 3] == PROC_FD_URANDOM) {
@@ -2919,7 +2926,7 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             const char *buf = (const char *)(uintptr_t)b;
             if (count <= 0) return 0;
             if (!user_range_ok(b, (uint32_t)count)) return (uint32_t)-EFAULT;
-            if (fd == 1 || fd == 2) {
+            if (fd == 1 || fd == 2 || (fd == 0 && console_open(0))) {      /* (a terminal is open both ways: tmux writes to the one it reads from) */
                 tty_note_output();
                 for (int i = 0; i < count; i++) {
                     terminal_putchar(buf[i]);
@@ -3145,7 +3152,7 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             if (fd >= 0 && fd <= 2) {
                 if (cmd == LINUX_F_GETFD) return 0;
                 if (cmd == LINUX_F_SETFD) return c & ~LINUX_FD_CLOEXEC ? (uint32_t)-EINVAL : 0;
-                if (cmd == LINUX_F_GETFL) return (fd == 0 ? 0u : 1u) | (p ? p->std_flags[fd] : 0u);
+                if (cmd == LINUX_F_GETFL) return 2u | (p ? p->std_flags[fd] : 0u);       /* O_RDWR */
                 if (cmd == LINUX_F_SETFL) { if (p) p->std_flags[fd] = (uint32_t)c & 0x800u; return 0; }
                 return (uint32_t)-EINVAL;
             }

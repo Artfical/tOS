@@ -1,25 +1,19 @@
-# Linux programs close politely, files that never got closed, and packages that bring everything they need
-
-## desktop | Improved
-- Closing the window of a Linux program asks the program first, as other systems do: Geany, LibreOffice and the like ask about work that is not saved (Cancel, Don't save, Save). A program that does not answer is ended. Needs the `xorg` package 1.19.7-10: `sudo tpkg upgrade`.
-
-## desktop | Fixed
-- Geany and VLC have their icon in the Dock and in Applications once they are installed, and their name and icon on their window; **Open** in the App Store starts them without a Terminal in front.
-- A program whose window was closed ends. It kept running unseen, and held its memory, until another one was started.
-- One mouse arrow in the window of a Linux program: a second one stayed in the middle until the pointer was moved, and menus showed an X.
-- The corners of windows, sheets and the App Store's messages have their shadow all the way round: small light triangles showed there.
+# Firefox keeps its bookmarks and stays up, the terminal shows whole-screen programs, and safer files
 
 ## kernel | Fixed
-- A shell script's `echo text > file` never closed the file. After about 760 of them (all scripts together, while they ran) no program could open a file any more.
-- Two programs that used the file system at the same moment could take the same slot of a table; now and then a file could not be written, and an installation stopped with "could not write".
+- After a while the system could run out of memory with hundreds of megabytes free: pages were handed out just above the kernel's own heap, which then could not grow. Firefox lost its bookmarks and history ("one of the files is in use"), showed "disk I/O error" and closed. The highest free page is taken now.
+- Memory a program gives back (`madvise` with `MADV_DONTNEED` or `MADV_FREE`) is free again. It was only filled with zeros, so Firefox used more and more; and memory shared with other programs is left alone.
+- Two tasks that opened files at the same moment could get each other's path. An installation stopped with "could not write", now and then, and a file could be written in another's place.
+- `pread`, `pwrite` and the size of an open file no longer move the place other users of the file are reading at, and a file opened to append is always written at its end.
+- The file systems on disks do one thing at a time.
+- A program started in the background may use descriptor 3 for itself (Firefox could not start its helper processes when its output went to a file).
+
+## terminal | Fixed
+- Programs are told what the Terminal can do (`TERM=xterm-256color`; it was `dumb`). nano, vim, htop, git and others draw their screens and colours.
+- tmux runs: a program may write to the terminal through the descriptor it reads from, and `poll` looks at the terminal itself.
 
 ## packages | Fixed
-- `tpkg` and the App Store read the whole list of what a package needs. A long line was cut: `gtk3` was installed without its icons and `xcb-util`, and `qt6-base` could not be installed.
-- A download that fails is tried again after a pause (1, 2, 4, 8 seconds), a damaged one is downloaded once more, and the message says what the server answered.
-- What the App Store does while it installs is in the serial log.
-
-## packages | Improved
-- `xorg` 1.19.7-10: tos-wm asks a program to close (`WM_DELETE_WINDOW`) leaves the arrow to the desktop, and keeps dialogs in front: VLC's first question was hidden behind its window, and VLC seemed to hang.
+- Packages with file names longer than 100 characters are unpacked. Wine could never be installed from the App Store; `wine` 10.0-3 is on the server, for older versions of tOS too.
 
 ## tools | Added
-- `tools/linux-tests/fsrace.sh`: four writers at once, for the file system.
+- `tools/store-test.py` gets every app of the App Store on a fresh system, opens it and removes it.

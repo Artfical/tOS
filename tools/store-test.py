@@ -24,7 +24,7 @@ ONLY = sys.argv[4:]
 INSTALL_SECONDS = 2400
 DOCK_ICONS = {'firefox': 1, 'vlc': 1, 'geany': 1, 'libreoffice': 5}      # how many icons an app adds to the Dock (it moves the others)
 SLOW = {'firefox': 240, 'libreoffice': 240, 'vlc': 150, 'geany': 90, 'wine': 240}      # seconds until the first window (emulated)
-CRASH = re.compile(r'segmentation fault|killed by a signal|ended with code 127|symbol lookup error|cannot open shared object')
+CRASH = re.compile(r'segmentation fault|killed by a signal|could not start it|symbol lookup error|cannot open shared object')
 PANIC = re.compile(r'PANIC|Unhandled exception|Kernel exception')
 
 
@@ -76,9 +76,8 @@ class Machine:
         self.d.click()
         time.sleep(wait)
 
-    def wait_for(self, done, seconds):
-        """the first line the App Store says from now on that `done` accepts, or None"""
-        seen = len(self.said())
+    def wait_for(self, seen, done, seconds):
+        """the first line after the first `seen` the App Store said that `done` accepts, or None"""
         end = time.time() + seconds
         while time.time() < end:
             for line in self.said()[seen:]:
@@ -111,13 +110,14 @@ def test(name, title):
         m.d.type(title.lower())
         time.sleep(10)
         m.shot('found')
+        seen = len(m.said())
         m.d.move(997, 176)
         m.d.click()                                             # Get, and the password (none in the live session)
         time.sleep(12)
         m.d.key('ret')
         failed = re.compile(r'could not|not installed|nothing was|too long|stopped|no package')
         end = lambda s: s.startswith('Installed %s ' % name) or (failed.search(s) and name in s) or s.startswith('tpkg: the download stopped')
-        line = m.wait_for(end, INSTALL_SECONDS)
+        line = m.wait_for(seen, end, INSTALL_SECONDS)
         time.sleep(15)
         inst = m.shot('installed')
         if not line or not line.startswith('Installed '):
@@ -133,11 +133,16 @@ def test(name, title):
             bad.append('open: ' + crash.group(0))
         m.click(488 - 29 * DOCK_ICONS.get(name, 0), 678, 8)     # back to the App Store, the app's page, Remove
         m.click(420, 176, 8)
+        seen = len(m.said())
         m.d.move(603, 224)
         m.d.click()
-        time.sleep(12)
-        m.d.key('ret')
-        if not m.wait_for(lambda s: s.startswith('Removed ' + name), 240):
+        gone = lambda s: s.startswith('Removed ' + name)
+        for _ in range(8):                                      # (the password sheet can take its time to come)
+            time.sleep(12)
+            m.d.key('ret')
+            if m.wait_for(seen, gone, 15):
+                break
+        if not m.wait_for(seen, gone, 60):
             bad.append('remove: ' + ' / '.join(m.said()[-2:]))
         time.sleep(5)
         m.shot('removed')
