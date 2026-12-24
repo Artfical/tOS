@@ -41,7 +41,7 @@ Wine asks more of the kernel than most programs, so tOS grew for it (build 634):
 
 ## Status
 
-On tOS itself (in QEMU): `wine --version`, a Windows console program (`cmd /c echo`) and `msiexec` installing a small `.msi` run. Wine's start-up (`wineboot`, the services, `winedevice`) runs. Windowed programs on `tos-x` (Notepad and others) are drawn by the same code, but have not been looked at on tOS yet.
+Wine is not ready for use on tOS yet. It installs (package 10.0-3 or newer; earlier packages stopped with "could not write"), and `wine --version` runs. In QEMU, starting a Windows program (`cmd /c echo`, `winecfg`) most often stops while Wine starts up: it waits for good, or ends with code `0xC0000135`. Windowed programs have not been seen to open. This is being looked into.
 
 ## Source and licence
 
