@@ -95,7 +95,6 @@ static int heap_ptr_ok(heap_header_t *h)
 
 static uint32_t heap_bin[HEAP_BINS];
 static uint64_t heap_bin_map[HEAP_BINS / 64];
-static uint64_t heap_used_bytes;
 
 static uint32_t heap_off(heap_header_t *h) { return (uint32_t)(((uintptr_t)h - heap_start) / 16); }
 static heap_header_t *heap_at(uint32_t off) { return off == HEAP_NIL ? NULL : (heap_header_t *)(heap_start + (uintptr_t)off * 16); }
@@ -495,7 +494,6 @@ static void *heap_give(heap_header_t *h, uint32_t size, uint32_t want)
     }
     h->req_size = size;
     h->used = 1;
-    heap_used_bytes += sizeof(heap_header_t) + h->size;
     *(uint32_t *)((uint8_t *)h + sizeof(heap_header_t) + h->size - 4) = HEAP_CANARY;
     return (void *)((uintptr_t)h + sizeof(heap_header_t));
 }
@@ -655,7 +653,6 @@ void free(void *ptr)
 
     /* freed either way: refusing would leak it for good, and the write past its end has already happened (it is reported) */
     int overflowed = *(uint32_t *)((uint8_t *)hdr + sizeof(heap_header_t) + hdr->size - 4) != HEAP_CANARY;
-    heap_used_bytes -= sizeof(heap_header_t) + hdr->size;
     heap_release(hdr);
     heap_irq_restore(flags);
 
@@ -682,8 +679,7 @@ void *krealloc(void *ptr, size_t size)
     heap_header_t *n = heap_after(hdr);
     if (n && heap_free_ok(n) && (uint64_t)hdr->size + sizeof(heap_header_t) + n->size >= want) {
         heap_bin_take(n);
-        heap_used_bytes -= sizeof(heap_header_t) + hdr->size;
-        hdr->size += (uint32_t)sizeof(heap_header_t) + n->size;
+            hdr->size += (uint32_t)sizeof(heap_header_t) + n->size;
         n->magic = 0;
         if (heap_last == n) heap_last = hdr;
         else heap_after(hdr)->prev = heap_off(hdr);
@@ -708,10 +704,9 @@ void *kcalloc(size_t num, size_t size)
     return ptr;
 }
 
+/* all of the memory there is, and what the kernel, the programs and the files in memory take of it */
 void memory_get_usage(uint32_t *total_kb, uint32_t *used_kb)
 {
-    *total_kb = total_pages * 4;
-    extern char end[];
-    *used_kb = (uint32_t)((V2P(end) + heap_used_bytes) / 1024);
-    if (*used_kb > *total_kb) *used_kb = *total_kb;
+    *total_kb = get_total_pages() * 4;
+    *used_kb = get_used_pages() * 4;
 }

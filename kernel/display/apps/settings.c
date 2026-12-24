@@ -406,7 +406,7 @@ static void draw_section(uiapp_t *a, set_t *st, gfx_surface_t *s, int x, int y, 
         uint32_t tot, used;
         uihost_memory(&tot, &used);
         row_label(s, px, gy, 0, "Name", 0);         row_value(s, px, pw, gy, 0, uihost_hostname());
-        v[0] = 0; ui_size(v, tot * 1024); strcat(v, " ("); ui_size(v, used * 1024); strcat(v, " in use)");
+        v[0] = 0; ui_size(v, (uint64_t)tot * 1024); strcat(v, " ("); ui_size(v, (uint64_t)used * 1024); strcat(v, " in use)");
         row_label(s, px, gy, 1, "Memory", 0);       row_value(s, px, pw, gy, 1, v);
         v[0] = 0; ui_num(v, uihost_get("width")); strcat(v, " x "); ui_num(v, uihost_get("height"));
         row_label(s, px, gy, 2, "Display", 0);      row_value(s, px, pw, gy, 2, v);

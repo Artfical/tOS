@@ -44,7 +44,7 @@ static void sample(act_t *a)
     uihost_memory(&tot, &used);
     if (a->hist_n == HIST) { memmove(a->cpu_hist, a->cpu_hist + 1, HIST - 1); memmove(a->mem_hist, a->mem_hist + 1, HIST - 1); a->hist_n--; }
     a->cpu_hist[a->hist_n] = (uint8_t)(busy / 10);
-    a->mem_hist[a->hist_n] = (uint8_t)(tot ? used * 100 / tot : 0);
+    a->mem_hist[a->hist_n] = (uint8_t)(tot ? (uint64_t)used * 100 / tot : 0);
     a->hist_n++;
     if (a->sel >= a->n) a->sel = a->n - 1;
 }
@@ -83,7 +83,7 @@ static void act_draw(uiapp_t *ap, gfx_surface_t *s, int x, int y, int w, int h)
     uint32_t tot, used;
     uihost_memory(&tot, &used);
     char ml[48] = "MEMORY  ";
-    ui_size(ml, used * 1024); strcat(ml, " of "); ui_size(ml, tot * 1024);
+    ui_size(ml, (uint64_t)used * 1024); strcat(ml, " of "); ui_size(ml, (uint64_t)tot * 1024);
     graph(s, x + 24 + gw, y + 12, gw, 120, a->mem_hist, a->hist_n, UI_GREEN, ml, a->hist_n ? a->mem_hist[a->hist_n - 1] : 0);
 
     int ty = y + 146;

@@ -2188,6 +2188,26 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
     path[sizeof(path) - 1] = 0;
     if (!path[0]) return (uint32_t)-ENOENT;
 
+    /* a relative path first becomes the whole one: the files of /proc and /dev below are known by it (htop opens "statm" in a program's folder) */
+    if (path[0] != '/' && dirfd != -100) {
+        if (dirfd < 3 || dirfd - 3 >= PROC_MAX_FDS) return (uint32_t)-EBADF;
+        int slot = dirfd - 3;
+        if (p->fd[slot] == -1) return (uint32_t)-EBADF;
+        if (p->fd[slot] != PROC_FD_DIRECTORY) return (uint32_t)-ENOTDIR;
+        char joined[FS_NAME_LEN];
+        uint32_t base_len = (uint32_t)strlen(p->fdpath[slot]);
+        uint32_t tail_len = (uint32_t)strlen(path);
+        if (base_len + tail_len + 2u > sizeof(joined)) return (uint32_t)-ENAMETOOLONG;
+        memcpy(joined, p->fdpath[slot], base_len);
+        if (base_len && joined[base_len - 1] != '/') joined[base_len++] = '/';
+        memcpy(joined + base_len, path, tail_len + 1u);
+        strcpy(path, joined);
+    }
+    if (path[0] != '/') {
+        const char *whole = vfs_abspath(path);
+        if (procfs_is(whole) || !strncmp(whole, "/dev/", 5)) { strncpy(path, whole, sizeof(path) - 1); path[sizeof(path) - 1] = 0; }
+    }
+
     static const char proc_fd_prefix[] = "/proc/self/fd/";
     static const char dev_fd_prefix[] = "/dev/fd/";                  /* bash's <(...) and /dev/stdin: the same as /proc/self/fd */
     int pfx = strncmp(path, proc_fd_prefix, sizeof(proc_fd_prefix) - 1) == 0 ? (int)sizeof(proc_fd_prefix) - 1
@@ -2308,20 +2328,6 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
         strcpy(p->fdpath[dslot], path);
         p->fd_dir_offset[dslot] = 0;
         return (uint32_t)dslot + 3u;
-    }
-    if (path[0] != '/' && dirfd != -100) {
-        if (dirfd < 3 || dirfd - 3 >= PROC_MAX_FDS) return (uint32_t)-EBADF;
-        int slot = dirfd - 3;
-        if (p->fd[slot] == -1) return (uint32_t)-EBADF;
-        if (p->fd[slot] != PROC_FD_DIRECTORY) return (uint32_t)-ENOTDIR;
-        char joined[FS_NAME_LEN];
-        uint32_t base_len = (uint32_t)strlen(p->fdpath[slot]);
-        uint32_t tail_len = (uint32_t)strlen(path);
-        if (base_len + tail_len + 2u > sizeof(joined)) return (uint32_t)-ENAMETOOLONG;
-        memcpy(joined, p->fdpath[slot], base_len);
-        if (base_len && joined[base_len - 1] != '/') joined[base_len++] = '/';
-        memcpy(joined + base_len, path, tail_len + 1u);
-        strcpy(path, joined);
     }
 
     char absolute_path[FS_NAME_LEN];

@@ -107,6 +107,7 @@ static void publish(Window w)
     int lo = !strncasecmp(ch.res_class, "libreoffice-", 12);
     for (; ch.res_class[i] && (lo || ch.res_class[i] != '-') && i < 23; i++) key[i] = (char)tolower((unsigned char)ch.res_class[i]);
     key[i] = 0;
+    if (i > 4 && !strcmp(key + i - 4, ".exe")) key[i - 4] = 0;                              /* (a Windows program in Wine: "notepad.exe") */
     snprintf(name, sizeof(name), "%s", lo && key[12] ? key + 12 : key);
     if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 32);
     if (!strcmp(key, "vlc")) snprintf(name, sizeof(name), "VLC");                       /* (a name in capitals) */
@@ -134,6 +135,14 @@ static void dialogs_up(void)
     if (last) focus(last);
 }
 
+/* whether the window is shown, in its WM_STATE (ICCCM 4.1.3.1): Wine takes no size from a window manager before it has read that there */
+static void set_state(Window w, long state)
+{
+    Atom a = XInternAtom(dpy, "WM_STATE", False);
+    long v[2] = { state, None };
+    XChangeProperty(dpy, w, a, a, 32, PropModeReplace, (unsigned char *)v, 2);
+}
+
 static void manage(Window w)
 {
     XSetWindowBorderWidth(dpy, w, 0);
@@ -141,6 +150,8 @@ static void manage(Window w)
     if (transient(w)) centre(w);
     else { add(top, &ntop, w); fit(w); }
     XMapRaised(dpy, w);
+    set_state(w, NormalState);
+    if (has(top, ntop, w)) fit(w);
     focus(w);
     dialogs_up();
     publish(w);
@@ -148,6 +159,7 @@ static void manage(Window w)
 
 static void forget(Window w)
 {
+    if (has(all, nall, w)) set_state(w, WithdrawnState);
     del(top, &ntop, w);
     del(all, &nall, w);
     if (nall) { focus(all[nall - 1]); publish(all[nall - 1]); }

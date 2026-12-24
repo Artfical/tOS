@@ -123,7 +123,7 @@ void ui_scrollbar(gfx_surface_t *s, int x, int y, int view, int content, int scr
 int  ui_scroll_drag(int py, int y, int view, int content);
 int  ui_scroll_clamp(int scroll, int view, int content);
 void ui_num(char *out, int64_t v);            /* appends a decimal number */
-void ui_size(char *out, uint32_t bytes);      /* appends "12 KB" style */
+void ui_size(char *out, uint64_t bytes);      /* appends "12 KB" style */
 
 /* A file chooser drawn over an app: a folder listing, a name field, Open/Save and Cancel. */
 #include "uihost.h"

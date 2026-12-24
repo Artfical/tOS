@@ -66,6 +66,14 @@ int main(void)
     CHECK(stat("/proc/self", &sb) == 0 && S_ISDIR(sb.st_mode), "stat /proc/self is a folder");
     CHECK(access("/proc/cpuinfo", R_OK) == 0, "access /proc/cpuinfo");
     CHECK(open("/proc/nosuchthing", O_RDONLY) < 0 && errno == ENOENT, "an unknown /proc file is not found");
+    int dir = open("/proc/self", O_RDONLY | O_DIRECTORY), rel = openat(dir, "statm", O_RDONLY);
+    char smt[128] = "";
+    long size = 0, rss = 0;
+    if (rel >= 0) { ssize_t n = read(rel, smt, 127); if (n > 0) smt[n] = 0; close(rel); }
+    CHECK(rel >= 0 && sscanf(smt, "%ld %ld", &size, &rss) == 2 && size > 0 && rss > 0, "statm opened in the program's folder, with its memory");
+    CHECK(fchdir(dir) == 0 && (rel = open("stat", O_RDONLY)) >= 0, "a file of the working folder in /proc");
+    close(rel); close(dir);
+    if (chdir("/")) { }
     long cpus = sysconf(_SC_NPROCESSORS_ONLN);
     CHECK(cpus >= 1, "sysconf online processors");
     printf(fails ? "proctest: %d FAILED\n" : "proctest: all passed\n", fails);

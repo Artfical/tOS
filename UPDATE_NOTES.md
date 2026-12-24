@@ -1,19 +1,18 @@
-# Firefox keeps its bookmarks and stays up, the terminal shows whole-screen programs, and safer files
+# Windows programs run, tOS installs on SATA and NVMe disks, and all of the memory is used
 
-## kernel | Fixed
-- After a while the system could run out of memory with hundreds of megabytes free: pages were handed out just above the kernel's own heap, which then could not grow. Firefox lost its bookmarks and history ("one of the files is in use"), showed "disk I/O error" and closed. The highest free page is taken now.
-- Memory a program gives back (`madvise` with `MADV_DONTNEED` or `MADV_FREE`) is free again. It was only filled with zeros, so Firefox used more and more; and memory shared with other programs is left alone.
-- Two tasks that opened files at the same moment could get each other's path. An installation stopped with "could not write", now and then, and a file could be written in another's place.
-- `pread`, `pwrite` and the size of an open file no longer move the place other users of the file are reading at, and a file opened to append is always written at its end.
-- The file systems on disks do one thing at a time.
-- A program started in the background may use descriptor 3 for itself (Firefox could not start its helper processes when its output went to a file).
+## kernel | Added
+- Memory above 4 GB is used, up to 64 GB. Until now tOS saw at most 3 GB, whatever the computer had. Programs get it first. (The boot disc tells tOS where that memory is: with a disc from before this version, download the new one.)
 
-## terminal | Fixed
-- Programs are told what the Terminal can do (`TERM=xterm-256color`; it was `dumb`). nano, vim, htop, git and others draw their screens and colours.
-- tmux runs: a program may write to the terminal through the descriptor it reads from, and `poll` looks at the terminal itself.
+## kernel | Improved
+- The kernel's memory allocator is new. It looked through every block it had for each request, with interrupts off, and never joined blocks that were given back, so the system got slower and larger the longer it ran. Finding room now takes the same few steps however much is in use, and what is free goes back to the system.
+- More at once: 64 programs (40 before), 512 pipes, 256 sockets, and 512 descriptors watched with `epoll` in each program (32 before).
 
-## packages | Fixed
-- Packages with file names longer than 100 characters are unpacked. Wine could never be installed from the App Store; `wine` 10.0-3 is on the server, for older versions of tOS too.
+## disks | Fixed
+- SATA disks can be used. Their size was never asked, so nothing could be read from them.
+- NVMe disks are read and written correctly. An answer that took longer than some milliseconds was taken for the next command's.
+- tOS installs on SATA and NVMe disks, not only on IDE ones. VMware and VirtualBox often give a virtual machine such a disk.
+- Data is written to ext4 disks six times as fast: it goes to its place directly, and the journal keeps the file system's own records.
 
-## tools | Added
-- `tools/store-test.py` gets every app of the App Store on a fresh system, opens it and removes it.
+## apps | Fixed
+- Wine runs Windows programs, in the Terminal and in windows. Descriptors sent over a socket stay with the message they came with; two messages in a row were handed over as one, and Wine's server let the program go. The `wine` package is 50 MB instead of 74.
+- htop lists the programs, with their real memory, processor time, threads and owner; ps and top show these too.

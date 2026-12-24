@@ -136,16 +136,16 @@ void ui_num(char *out, int64_t v)
     out[o] = 0;
 }
 
-void ui_size(char *out, uint32_t b)
+void ui_size(char *out, uint64_t b)
 {
     if (b < 1024) { ui_num(out, b); strcat(out, " B"); }
     else if (b < 1024 * 1024) { ui_num(out, (b + 512) / 1024); strcat(out, " KB"); }
     else {
-        ui_num(out, b / (1024 * 1024));
-        uint32_t frac = (b % (1024 * 1024)) * 10 / (1024 * 1024);
+        uint64_t unit = b < 1024ull * 1024 * 1024 ? 1024 * 1024 : 1024 * 1024 * 1024;
+        ui_num(out, b / unit);
         strcat(out, ".");
-        ui_num(out, frac);
-        strcat(out, " MB");
+        ui_num(out, (b % unit) * 10 / unit);
+        strcat(out, unit > 1024 * 1024 ? " GB" : " MB");
     }
 }
 

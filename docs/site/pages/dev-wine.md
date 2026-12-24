@@ -7,7 +7,7 @@ lede: Wine 10 runs Windows programs on tOS: console programs, windowed programs 
 sudo tpkg install wine
 ```
 
-`wine` brings what it needs: the `xorg` package (a window is drawn on the X server: `tos-x`) and `busybox`. It is large: 70 MB to download, 230 MB unpacked, and tOS keeps installed packages in memory, so give tOS 2 GB or more. It needs tOS build 634 or newer.
+`wine` brings what it needs: the `xorg` package (a window is drawn on the X server: `tos-x`) and `busybox`. It is large: 50 MB to download, 145 MB unpacked, and tOS keeps installed packages in memory, so give tOS 2 GB or more. It needs tOS 0.9.183 or newer.
 
 ## Run a program
 
@@ -17,12 +17,12 @@ sudo tpkg install wine
 | Run a windowed program | `tos-x wine program.exe` |
 | Install a `.msi` package | `tos-x wine msiexec /i package.msi` |
 | Install one without windows | `wine msiexec /i package.msi /qn` |
-| Settings and the registry | `tos-x wine winecfg`, `tos-x wine regedit` |
+| Settings, the registry, Notepad | `winecfg`, `regedit`, `wine-notepad` (they start `tos-x` themselves) |
 | Open one from Files | Double-click an `.exe` or `.msi`: it opens in a Terminal with `tos-x wine` |
 
 `tos-x` starts the X server in a tOS window and runs the command there; the window closes when the program ends.
 
-The first time, `wine` makes the Wine folder, `~/.wine` (or the folder in `$WINEPREFIX`): the registry and folders are copied from a ready-made one, and the Windows libraries are linked in. This takes seconds. You do not need to be root: run `wine` as your normal user. The first run (and every run after) makes sure every folder of `drive_c` can be entered, so a `.wine` folder made before this fix is repaired too. Programs see `C:` as `~/.wine/drive_c` and `Z:` as the whole tOS file system. A program that was installed is found under `C:\Program Files` (or `Program Files (x86)` for a 32-bit installer), that is `~/.wine/drive_c/Program Files`.
+The first time, `wine` makes the Wine folder, `~/.wine` (or the folder in `$WINEPREFIX`): the registry and folders are copied from a ready-made one, and the Windows libraries are linked in. This takes seconds. You do not need to be root: run `wine` as your normal user. Programs see `C:` as `~/.wine/drive_c` and `Z:` as the whole tOS file system. A program that was installed is found under `C:\Program Files` (or `Program Files (x86)` for a 32-bit installer), that is `~/.wine/drive_c/Program Files`.
 
 Every time Wine starts, it first runs its own start-up (`wineboot`: services and the registry). That takes seconds on a real computer, and minutes on a slow virtual machine.
 
@@ -37,11 +37,13 @@ Every time Wine starts, it first runs its own start-up (`wineboot`: services and
 
 ## What was needed in tOS
 
-Wine asks more of the kernel than most programs, so tOS grew for it (build 634): a fault in a program (a page that is not there, a divide by zero, `int3`) reaches the program's own `SIGSEGV`, `SIGFPE`, `SIGILL` or `SIGTRAP` handler with the address and the registers, which the handler may change; the GS base (where Wine keeps a thread's data) is kept for each thread; `tgkill` signals one thread; a bound `AF_UNIX` socket's file is a socket when it is looked at (`stat`); a read-only shared mapping sees what a writable one writes, even after the file is unlinked; a program may have 512 files open and tOS 40 processes; `epoll_create` and `getxattr` exist; and `SCM_RIGHTS` can send a program's standard input and output. `tools/linux-tests/wintest.c` tests these.
+Wine asks more of the kernel than most programs, so tOS grew for it (build 634): a fault in a program (a page that is not there, a divide by zero, `int3`) reaches the program's own `SIGSEGV`, `SIGFPE`, `SIGILL` or `SIGTRAP` handler with the address and the registers, which the handler may change; the GS base (where Wine keeps a thread's data) is kept for each thread; `tgkill` signals one thread; a bound `AF_UNIX` socket's file is a socket when it is looked at (`stat`); a read-only shared mapping sees what a writable one writes, even after the file is unlinked; a program may have 512 files open; `epoll_create` and `getxattr` exist; and `SCM_RIGHTS` can send a program's standard input and output. `tools/linux-tests/wintest.c` tests these.
 
 ## Status
 
-Wine is not ready for use on tOS yet. It installs (package 10.0-3 or newer; earlier packages stopped with "could not write"), and `wine --version` runs. In QEMU, starting a Windows program (`cmd /c echo`, `winecfg`) most often stops while Wine starts up: it waits for good, or ends with code `0xC0000135`. Windowed programs have not been seen to open. This is being looked into.
+Tried in QEMU without hardware virtualisation, with package 10.0-4 on tOS 0.9.183: `cmd /c echo`, `ver` and `dir` give what they should, and Wine's Notepad opens in a window and takes text. Making the Wine folder and the first start take about a minute there; a console program after that starts in about 6 seconds. Programs from elsewhere and `.msi` installers have not been tried again since.
+
+Before 0.9.183 Wine stopped while starting, most of the time. Two short messages in a row, each with a descriptor, were handed to Wine's server as one, so it dropped the connection; and a program could watch only 32 descriptors with `epoll`. `tools/linux-tests/scmorder.c` tests the first.
 
 ## Source and licence
 
