@@ -12,6 +12,7 @@ extern char kexec_tramp_start[], kexec_tramp_end[];
 #define TRAMP   0x8000
 #define MBINFO  0x9000
 #define MBMOD   0x9100
+#define MBMAP   0x9200
 #define MAXSEG  16
 
 static uint32_t mem_lo = 640, mem_hi = 32768;
@@ -61,6 +62,14 @@ void kexec_boot(const uint8_t *elf, uint32_t elf_len, const uint8_t *initrd, uin
     mod[1] = (uint32_t)V2P(initrd) + initrd_len;
     mod[2] = 0;
     mod[3] = 0;
+    uint64_t base, len;                                                   /* and the memory above 4 GB */
+    uint8_t *map = (uint8_t *)P2V(MBMAP);
+    uint32_t used = 0;
+    for (int i = 0; memory_high_range(i, &base, &len); i++, used += 24) {
+        uint32_t size = 20, type = 1;
+        memcpy(map + used, &size, 4); memcpy(map + used + 4, &base, 8); memcpy(map + used + 12, &len, 8); memcpy(map + used + 20, &type, 4);
+    }
+    if (used) { mb[0] |= 1 << 6; mb[11] = used; mb[12] = MBMAP; }
 
     uint32_t *t = (uint32_t *)P2V(TABLE);
     t[0] = (uint32_t)n; t[1] = entry; t[2] = MBINFO; t[3] = 0;

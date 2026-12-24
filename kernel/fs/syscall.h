@@ -5,8 +5,15 @@
 #include "isr.h"
 
 /* descriptors passed over a socketpair with sendmsg/recvmsg (SCM_RIGHTS) */
-int scm_send_fds(int sock_fd, const int *fds, int n);
-int scm_recv_fds(int sock_fd, int *out, int max);
+int scm_send_fds(int sock_fd, const int *fds, int n, uint32_t bytes);     /* they belong to the next `bytes` bytes written: the message's number */
+void scm_sent(int group, uint32_t bytes);                                 /* what of it was written in fact (0: it did not go) */
+uint64_t scm_read_pos(int sock_fd);                                       /* how far the stream has been read */
+int scm_recv_fds(int sock_fd, uint64_t since, int *out, int max, int cloexec, int *lost);
+uint32_t scm_room(int key, uint64_t pos);                                 /* how much may be read from here in one go: to the end of the next message with descriptors */
+int scm_begin(int sock_fd, uint32_t flags, uint32_t *room);                /* waits until something can be written; then no other task runs until task_preempt_enable() */
+int scm_passed(int sock_fd, uint64_t since);                              /* has a message with descriptors been read to its end since then? */
+void scm_drop(int key);
+#define SCM_KEY_SOCK 1000                                                 /* the stream's key: a pipe's index, or this + the socket's */
 
 #define SYS_EXIT    1
 #define SYS_FORK    2

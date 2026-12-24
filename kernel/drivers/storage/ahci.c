@@ -4,6 +4,7 @@
 #include "memory.h"
 #include "string.h"
 #include "paging.h"
+#include "debugmon.h"
 
 #define HBA_PORT_DET_PRESENT 0x03
 #define HBA_PORT_IPM_ACTIVE  0x01
@@ -76,6 +77,8 @@ static int ahci_setup_port(ahci_hba_t *hba, int i, ahci_port_t *port)
     return 0;
 }
 
+static uint64_t ahci_identify(ahci_hba_t *hba, int port);
+
 int ahci_init(ahci_hba_t *hba)
 {
     pci_device_t dev;
@@ -106,6 +109,8 @@ int ahci_init(ahci_hba_t *hba)
         if (ahci_setup_port(hba, i, port) != 0) continue;
 
         hba->ports[i] = port;
+        hba->sectors[i] = ahci_identify(hba, i);              /* (without its size no read is inside the disk) */
+        if (!hba->sectors[i]) { hba->ports[i] = 0; continue; }
         hba->port_count++;
     }
 
@@ -114,11 +119,19 @@ int ahci_init(ahci_hba_t *hba)
 
 static int ahci_wait_idle(ahci_hba_t *hba, int port, int slot)
 {
-    int t = 5000000;
-    while ((hba->ports[port]->ci & (1u << slot)) && --t) {
-        if (hba->ports[port]->is & (1u << 30)) return -1;
+    uint64_t until = debugmon_uptime_ms64() + 15000;          /* a busy disk may take seconds */
+    while (hba->ports[port]->ci & (1u << slot)) {
+        if ((hba->ports[port]->is & (1u << 30)) || debugmon_uptime_ms64() > until) {
+            ahci_port_stop(hba->ports[port]);                /* the command is dropped: the next one starts afresh */
+            hba->ports[port]->serr = hba->ports[port]->serr;
+            hba->ports[port]->is = 0xFFFFFFFF;
+            ahci_port_start(hba->ports[port]);
+            return -1;
+        }
+        asm volatile("pause");
     }
-    return t ? 0 : -1;
+    asm volatile("" ::: "memory");
+    return 0;
 }
 
 static void ahci_build_fis(uint8_t *cfis, uint8_t cmd, uint64_t lba, uint16_t count)
@@ -147,31 +160,54 @@ static int ahci_do_cmd(ahci_hba_t *hba, int port, uint64_t lba, int count, void 
     if (port < 0 || port >= AHCI_MAX_PORTS || !hba->ports[port]) return -1;
     ahci_port_t *p = hba->ports[port];
 
-    int t = 1000000;
-    while ((p->tfd & 0x88) && --t);
+    uint64_t until = debugmon_uptime_ms64() + 5000;
+    while ((p->tfd & 0x88) && debugmon_uptime_ms64() < until);
 
     ahci_cmd_header_t *hdr = &hba->cmd_list[port][0];
     ahci_cmd_tbl_t *tbl = hba->cmd_tbl[port];
     memset(tbl, 0, sizeof(*tbl));
 
     hdr->flags = 5 | (is_write ? (1 << 6) : 0);
-    hdr->prdtl = 1;
+    hdr->prdtl = count ? 1 : 0;
     hdr->prdbc = 0;
 
     ahci_build_fis(tbl->cfis, ata_cmd, lba, (uint16_t)count);
 
-    tbl->prdt[0].dba = (uint32_t)V2P(buf);
-    tbl->prdt[0].dbau = 0;
-    tbl->prdt[0].dbc_flags = (uint32_t)(count * 512 - 1) & 0x3FFFFF;
+    if (count) {
+        tbl->prdt[0].dba = (uint32_t)V2P(buf);
+        tbl->prdt[0].dbau = 0;
+        tbl->prdt[0].dbc_flags = (uint32_t)(count * 512 - 1) & 0x3FFFFF;
+    }
 
     p->is = 0xFFFFFFFF;
-    p->ci |= 1;
+    asm volatile("" ::: "memory");                           /* the command is written before the disk is told */
+    p->ci = 1;
 
     if (ahci_wait_idle(hba, port, 0) != 0) return -1;
     if (p->tfd & 0x01) return -1;
 
     return 0;
 }
+
+/* how many sectors the disk has (IDENTIFY DEVICE), 0 when it does not answer */
+static uint64_t ahci_identify(ahci_hba_t *hba, int port)
+{
+    uint16_t *id = malloc(512);
+    if (!id) return 0;
+    memset(id, 0, 512);
+    uint64_t n = 0;
+    if (ahci_do_cmd(hba, port, 0, 1, id, 0xEC, 0) == 0) {
+        if (id[83] & (1u << 10)) n = (uint64_t)id[100] | (uint64_t)id[101] << 16 | (uint64_t)id[102] << 32 | (uint64_t)id[103] << 48;
+        if (!n) n = (uint32_t)id[60] | (uint32_t)id[61] << 16;
+        char *m = hba->model[port];
+        for (int i = 0; i < 20; i++) { m[i * 2] = (char)(id[27 + i] >> 8); m[i * 2 + 1] = (char)id[27 + i]; }
+        m[40] = 0;
+    }
+    free(id);
+    return n;
+}
+
+int ahci_flush(ahci_hba_t *hba, int port) { return ahci_do_cmd(hba, port, 0, 0, 0, 0xEA, 0); }     /* FLUSH CACHE EXT */
 
 int ahci_read(ahci_hba_t *hba, int port, uint64_t lba, int count, void *buf)
 {

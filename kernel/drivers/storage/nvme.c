@@ -3,6 +3,7 @@
 #include "memory.h"
 #include "string.h"
 #include "paging.h"
+#include "debugmon.h"
 #define NVME_REG_CAP   0x00
 #define NVME_REG_VS    0x08
 #define NVME_REG_CC    0x14
@@ -13,6 +14,7 @@
 #define NVME_REG_DBL   0x1000
 
 #define ADMIN_QUEUE_DEPTH 4
+#define NVME_WAIT_MS 15000       /* a busy disk (or a busy host) may take seconds; a count of loops was over in 15 ms */
 
 static inline uint32_t reg_r32(nvme_device_t *dev, uint32_t off)
 {
@@ -42,6 +44,27 @@ static void ring_cq_doorbell(nvme_device_t *dev, int qid, uint16_t head)
     reg_w32(dev, off, head);
 }
 
+/* Waits for the answer to command `cid` at the head of a completion queue. One to an earlier command, which came after we had given up on it, is
+ * passed over: taken for this one's, every read after it would return before its data was there. */
+static int nvme_complete(nvme_device_t *dev, int qid, volatile nvme_completion_t *cq, uint16_t *head, uint8_t *phase, int depth, uint16_t cid, nvme_completion_t *out)
+{
+    uint64_t until = debugmon_uptime_ms64() + NVME_WAIT_MS;
+    for (;;) {
+        volatile nvme_completion_t *cpl = &cq[*head];
+        while ((cpl->status & 1) != *phase) {
+            if (debugmon_uptime_ms64() > until) return -1;
+            asm volatile("pause");
+        }
+        asm volatile("" ::: "memory");
+        uint16_t status = cpl->status, id = cpl->cmd_id;
+        if (out) *out = *cpl;
+        *head = (uint16_t)((*head + 1) % depth);
+        if (*head == 0) *phase ^= 1;
+        ring_cq_doorbell(dev, qid, *head);
+        if (id == cid) return ((status >> 1) & 0x7FF) == 0 ? 0 : -1;
+    }
+}
+
 static int nvme_admin_cmd(nvme_device_t *dev, nvme_command_t *cmd, nvme_completion_t *out_cpl)
 {
     uint16_t cid = dev->next_cmd_id++;
@@ -51,24 +74,10 @@ static int nvme_admin_cmd(nvme_device_t *dev, nvme_command_t *cmd, nvme_completi
     dev->asq[tail] = *cmd;
     tail = (tail + 1) % ADMIN_QUEUE_DEPTH;
     dev->asq_tail = tail;
+    asm volatile("" ::: "memory");                           /* the command is written before the disk is told */
     ring_sq_doorbell(dev, 0, tail);
 
-    int t = 5000000;
-    volatile nvme_completion_t *cpl = &dev->acq[dev->acq_head];
-    while (--t) {
-        uint16_t status = cpl->status;
-        if ((status & 1) == dev->acq_phase) break;
-    }
-    if (!t) return -1;
-
-    if (out_cpl) *out_cpl = *cpl;
-    int ok = ((cpl->status >> 1) & 0x7FF) == 0;
-
-    dev->acq_head = (dev->acq_head + 1) % ADMIN_QUEUE_DEPTH;
-    if (dev->acq_head == 0) dev->acq_phase ^= 1;
-    ring_cq_doorbell(dev, 0, dev->acq_head);
-
-    return ok ? 0 : -1;
+    return nvme_complete(dev, 0, dev->acq, &dev->acq_head, &dev->acq_phase, ADMIN_QUEUE_DEPTH, cid, out_cpl);
 }
 
 static int nvme_io_cmd(nvme_device_t *dev, nvme_command_t *cmd)
@@ -80,23 +89,10 @@ static int nvme_io_cmd(nvme_device_t *dev, nvme_command_t *cmd)
     dev->iosq[tail] = *cmd;
     tail = (tail + 1) % NVME_MAX_QUEUE_ENTRIES;
     dev->iosq_tail = tail;
+    asm volatile("" ::: "memory");
     ring_sq_doorbell(dev, 1, tail);
 
-    int t = 5000000;
-    volatile nvme_completion_t *cpl = &dev->iocq[dev->iocq_head];
-    while (--t) {
-        uint16_t status = cpl->status;
-        if ((status & 1) == dev->iocq_phase) break;
-    }
-    if (!t) return -1;
-
-    int ok = ((cpl->status >> 1) & 0x7FF) == 0;
-
-    dev->iocq_head = (dev->iocq_head + 1) % NVME_MAX_QUEUE_ENTRIES;
-    if (dev->iocq_head == 0) dev->iocq_phase ^= 1;
-    ring_cq_doorbell(dev, 1, dev->iocq_head);
-
-    return ok ? 0 : -1;
+    return nvme_complete(dev, 1, dev->iocq, &dev->iocq_head, &dev->iocq_phase, NVME_MAX_QUEUE_ENTRIES, cid, 0);
 }
 
 static int nvme_identify_namespace(nvme_device_t *dev)
@@ -166,22 +162,23 @@ int nvme_init(nvme_device_t *dev)
     uint32_t bar0 = pci_get_bar(pd.bus, pd.device, pd.func, 0);
     uint32_t bar1 = pci_get_bar(pd.bus, pd.device, pd.func, 1);
     int is64 = ((bar0 >> 1) & 0x3) == 0x2;
-    if (is64 && bar1 != 0) return -1;
+    uint64_t base = (uint64_t)(bar0 & 0xFFFFFFF0u) | (is64 ? (uint64_t)bar1 << 32 : 0);
 
-    dev->bar0 = bar0 & 0xFFFFFFF0;
-    dev->regs = (volatile uint8_t *)P2V(dev->bar0);
+    dev->bar0 = (uint32_t)base;
+    dev->regs = base >> 32 ? (volatile uint8_t *)paging_map_mmio(base, 0x4000) : (volatile uint8_t *)P2V(base);     /* (firmware puts it above 4 GB on some machines) */
+    if (!dev->regs) return -1;
 
     uint32_t cmd = pci_read_config(pd.bus, pd.device, pd.func, 4) & 0xFFFF;
     pci_write_config(pd.bus, pd.device, pd.func, 4, cmd | 0x06 | (1u << 10));
 
-    paging_map_range(dev->bar0 & ~0xFFFu, dev->bar0 & ~0xFFFu, 0x4000, PTE_PRESENT | PTE_WRITABLE);
+    if (!(base >> 32)) paging_map_range(dev->bar0 & ~0xFFFu, dev->bar0 & ~0xFFFu, 0x4000, PTE_PRESENT | PTE_WRITABLE);
 
     uint32_t cap_hi = reg_r32(dev, NVME_REG_CAP + 4);
     dev->doorbell_stride = 4u << (cap_hi & 0xF);
 
     reg_w32(dev, NVME_REG_CC, 0);
-    int t = 2000000;
-    while ((reg_r32(dev, NVME_REG_CSTS) & 1) && --t);
+    uint64_t until = debugmon_uptime_ms64() + NVME_WAIT_MS;
+    while ((reg_r32(dev, NVME_REG_CSTS) & 1) && debugmon_uptime_ms64() < until);
 
     dev->asq = (nvme_command_t *)P2V(alloc_physical_page());
     dev->acq = (volatile nvme_completion_t *)P2V(alloc_physical_page());
@@ -199,9 +196,8 @@ int nvme_init(nvme_device_t *dev)
 
     reg_w32(dev, NVME_REG_CC, (4u << 20) | (6u << 16) | 1u);
 
-    t = 2000000;
-    while (!(reg_r32(dev, NVME_REG_CSTS) & 1) && --t);
-    if (!t) return -1;
+    until = debugmon_uptime_ms64() + NVME_WAIT_MS;
+    while (!(reg_r32(dev, NVME_REG_CSTS) & 1)) if (debugmon_uptime_ms64() > until) return -1;
 
     if (nvme_identify_namespace(dev) != 0) return -1;
     if (nvme_create_io_queues(dev) != 0) return -1;
@@ -224,7 +220,7 @@ static void nvme_build_prp(nvme_device_t *dev, uint32_t phys, uint32_t nbytes, u
         *prp2 = next_page;
         return;
     }
-    uint32_t *list = (uint32_t *)dev->prp_list;
+    uint64_t *list = (uint64_t *)dev->prp_list;               /* (an entry is 64 bits: with 32 a transfer of more than two pages went to a wrong address) */
     uint32_t page = next_page;
     int idx = 0;
     while (remaining > 0) {
@@ -263,4 +259,13 @@ int nvme_read(nvme_device_t *dev, uint64_t lba, uint32_t count, void *buf)
 int nvme_write(nvme_device_t *dev, uint64_t lba, uint32_t count, const void *buf)
 {
     return nvme_io(dev, lba, count, (void *)buf, NVME_CMD_WRITE);
+}
+
+int nvme_flush(nvme_device_t *dev)
+{
+    if (!dev->present) return -1;
+    nvme_command_t cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.dword1 = 1;                                          /* opcode 0: flush */
+    return nvme_io_cmd(dev, &cmd);
 }

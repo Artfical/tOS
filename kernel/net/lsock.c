@@ -1,4 +1,6 @@
 #include "lsock.h"
+#include "scheduler.h"
+#include "syscall.h"
 #include "debugmon.h"
 #include "ip.h"
 #include "tcp.h"
@@ -57,6 +59,7 @@ typedef struct {
     int      un_was_conn;       /* it was connected once (so a lost peer reads as end of file) */
     uint8_t *un_rx;
     uint32_t un_head, un_len;
+    uint64_t un_total;          /* bytes ever put into the ring */
     int      un_bl[8], un_bl_n; /* listening: connections waiting to be accepted (sockets already made) */
     char     un_path[108];
     uint32_t un_seq;            /* when it was bound (the newest listener of a path wins) */
@@ -166,6 +169,7 @@ void lsock_close(int s)
         free(k->un_rx);
         memset(k, 0, sizeof(*k));
         if (open_count > 0) open_count--;
+        scm_drop(SCM_KEY_SOCK + s);              /* descriptors on their way to it go nowhere: kept, the other end of a pipe among them never saw it close */
         return;
     }
     if (k->tcp >= 0) tcp_release(k->tcp);
@@ -308,8 +312,13 @@ int lsock_send(int s, const uint8_t *data, uint32_t len, const uint8_t *to, uint
         if (!room) return -E_AGAIN;
         uint32_t n = len < room ? len : room;
         if (!q->un_rx) { q->un_rx = malloc(UN_RING); if (!q->un_rx) return -E_NOBUFS; }
-        for (uint32_t i = 0; i < n; i++) q->un_rx[(q->un_head + q->un_len + i) % UN_RING] = data[i];
+        task_preempt_disable();
+        uint32_t at = (q->un_head + q->un_len) % UN_RING, first = n < UN_RING - at ? n : UN_RING - at;
+        memcpy(q->un_rx + at, data, first);
+        memcpy(q->un_rx, data + first, n - first);
         q->un_len += n;
+        q->un_total += n;
+        task_preempt_enable();
         return (int)n;
     }
     if (k->stream) {
@@ -342,8 +351,14 @@ int lsock_recv(int s, uint8_t *buf, uint32_t len, uint8_t *from, uint32_t *froml
     if (k->un) {
         if (k->un_len) {
             uint32_t n = len < k->un_len ? len : k->un_len;
-            for (uint32_t i = 0; i < n; i++) buf[i] = k->un_rx[(k->un_head + i) % UN_RING];
+            task_preempt_disable();
+            uint32_t room = scm_room(SCM_KEY_SOCK + s, k->un_total - k->un_len);
+            if (n > room) n = room;
+            uint32_t first = n < UN_RING - k->un_head ? n : UN_RING - k->un_head;
+            memcpy(buf, k->un_rx + k->un_head, first);
+            memcpy(buf + first, k->un_rx, n - first);
             if (!peek) { k->un_head = (k->un_head + n) % UN_RING; k->un_len -= n; }
+            task_preempt_enable();
             return (int)n;
         }
         if (k->un_peer < 0) return k->un_was_conn ? 0 : -E_NOTCONN;       /* the other end is gone: end of file */
@@ -510,6 +525,15 @@ int lsock_unix_pair(int *a, int *b)
     *a = x; *b = y;
     return 0;
 }
+
+void lsock_unix_pos(int s, uint64_t *written, uint64_t *read)
+{
+    lsock_t *k = get(s);
+    *written = k ? k->un_total : 0;
+    *read = k ? k->un_total - k->un_len : 0;
+}
+
+uint32_t lsock_unix_room(int s) { lsock_t *k = get(s); return k && k->un_peer >= 0 && !k->shut_wr ? UN_RING - socks[k->un_peer].un_len : 1; }
 
 int lsock_unix_peer(int s) { lsock_t *k = get(s); return k && k->un ? k->un_peer : -1; }
 

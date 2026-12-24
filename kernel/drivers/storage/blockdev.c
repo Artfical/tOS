@@ -1,3 +1,4 @@
+#include "paging.h"
 #include "blockdev.h"
 #include "memory.h"
 #include "string.h"
@@ -59,6 +60,7 @@ int blockdev_register_ahci(ahci_hba_t *hba, int port, uint64_t sectors)
     bd->total_sectors = sectors;
     bd->driver_data = hba;
     bd->port = port;
+    ata_add_via(bd, sectors, hba->model[port]);
     return 0;
 }
 
@@ -71,6 +73,7 @@ int blockdev_register_nvme(nvme_device_t *dev)
     bd->sector_size = dev->sector_size ? dev->sector_size : 512;
     bd->total_sectors = dev->total_sectors;
     bd->driver_data = dev;
+    if (bd->sector_size == 512) ata_add_via(bd, bd->total_sectors, "NVMe SSD");
     return 0;
 }
 
@@ -97,6 +100,14 @@ int blockdev_unregister(blockdev_t *bd)
 }
 
 int blockdev_count(void) { return dev_count; }
+
+ata_device_t *blockdev_ata(blockdev_t *bd)
+{
+    if (!bd) return 0;
+    if (bd->type == BLOCKDEV_ATA) return (ata_device_t *)bd->driver_data;
+    for (int i = 0; i < ata_device_count; i++) if (ata_devices[i].via == bd) return &ata_devices[i];
+    return 0;
+}
 
 blockdev_t *blockdev_get(int index)
 {
@@ -202,9 +213,10 @@ static void bdc_drop(blockdev_t *bd, uint64_t lba, uint32_t count)
 int blockdev_flush(blockdev_t *bd)
 {
     if (!bd || !bd->used) return -1;
-    if (bd->type != BLOCKDEV_ATA) return 0;
+    if (bd->type == BLOCKDEV_USB_MSD) return 0;
     bd_lock();
-    int rc = ata_flush((ata_device_t *)bd->driver_data);
+    int rc = bd->type == BLOCKDEV_AHCI ? ahci_flush((ahci_hba_t *)bd->driver_data, bd->port)
+           : bd->type == BLOCKDEV_NVME ? nvme_flush((nvme_device_t *)bd->driver_data) : ata_flush((ata_device_t *)bd->driver_data);
     bd_unlock();
     return rc;
 }
@@ -221,7 +233,40 @@ void blockdev_cache_invalidate(blockdev_t *bd)
 
 static int bdc_usable(blockdev_t *bd) { return bd->sector_size == 512 && bdc_ready(); }
 
+/* May a disk controller read and write this memory itself? It is given a 32-bit physical address, so: the kernel's own memory below 4 GB (one piece
+ * there). A program's buffer is not (its pages lie anywhere), nor is a page above 4 GB: those go through dma_room. */
+static uint8_t *dma_room;
+static int dma_ok(const void *buf, uint64_t len)
+{
+    uint64_t v = (uint64_t)(uintptr_t)buf;
+    if (v & 3) return 0;
+    if (v >= KERNEL_VMA) return 1;
+    return v >= DIRECT_MAP_BASE && v - DIRECT_MAP_BASE + len <= 0x100000000ull;
+}
+
+static int raw_transfer(blockdev_t *bd, uint64_t lba, uint32_t count, void *buf, int write);
+
 static int raw_read(blockdev_t *bd, uint64_t lba, uint32_t count, void *buf)
+{
+    uint64_t len = (uint64_t)count * bd->sector_size;
+    if (bd->type == BLOCKDEV_ATA || dma_ok(buf, len)) return raw_transfer(bd, lba, count, buf, 0);
+    if (!dma_room) dma_room = malloc(BLOCKDEV_CHUNK * 4096);
+    if (!dma_room || len > BLOCKDEV_CHUNK * 4096 || raw_transfer(bd, lba, count, dma_room, 0) != 0) return -1;
+    memcpy(buf, dma_room, len);
+    return 0;
+}
+
+static int raw_write(blockdev_t *bd, uint64_t lba, uint32_t count, const void *buf)
+{
+    uint64_t len = (uint64_t)count * bd->sector_size;
+    if (bd->type == BLOCKDEV_ATA || dma_ok(buf, len)) return raw_transfer(bd, lba, count, (void *)(uintptr_t)buf, 1);
+    if (!dma_room) dma_room = malloc(BLOCKDEV_CHUNK * 4096);
+    if (!dma_room || len > BLOCKDEV_CHUNK * 4096) return -1;
+    memcpy(dma_room, buf, len);
+    return raw_transfer(bd, lba, count, dma_room, 1);
+}
+
+static int raw_read_now(blockdev_t *bd, uint64_t lba, uint32_t count, void *buf)
 {
     switch (bd->type) {
     case BLOCKDEV_ATA:
@@ -237,7 +282,7 @@ static int raw_read(blockdev_t *bd, uint64_t lba, uint32_t count, void *buf)
     }
 }
 
-static int raw_write(blockdev_t *bd, uint64_t lba, uint32_t count, const void *buf)
+static int raw_write_now(blockdev_t *bd, uint64_t lba, uint32_t count, const void *buf)
 {
     switch (bd->type) {
     case BLOCKDEV_ATA:
@@ -251,6 +296,11 @@ static int raw_write(blockdev_t *bd, uint64_t lba, uint32_t count, const void *b
     default:
         return -1;
     }
+}
+
+static int raw_transfer(blockdev_t *bd, uint64_t lba, uint32_t count, void *buf, int write)
+{
+    return write ? raw_write_now(bd, lba, count, buf) : raw_read_now(bd, lba, count, buf);
 }
 
 int blockdev_read(blockdev_t *bd, uint64_t lba, uint32_t count, void *buf)

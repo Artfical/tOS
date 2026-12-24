@@ -36,7 +36,7 @@ void paging_init(void)
     kernel_pml4 = new_table();
 
     /* the direct map: 2 MB pages over physical memory and at least the first 4 GB (devices) */
-    uint64_t total = (uint64_t)get_total_pages() * PAGE_SIZE;
+    uint64_t total = memory_top();
     if (total < 0x100000000ull) total = 0x100000000ull;
     uint64_t *pdpt_direct = new_table();
     kernel_pml4[256] = V2P(pdpt_direct) | PTE_PRESENT | PTE_WRITABLE;
@@ -122,11 +122,11 @@ static void free_level(uint64_t *t, int level)
     for (int i = 0; i < 512; i++) {
         if (!(t[i] & PTE_PRESENT) && !(level == 1 && (t[i] & PTE_SAVED))) continue;
         if (level == 1 || (t[i] & PTE_HUGE)) {
-            if (level == 1) free_physical_page((uint32_t)(t[i] & ADDR_MASK));
+            if (level == 1) free_physical_page(t[i] & ADDR_MASK);
             continue;
         }
         free_level(table(t[i]), level - 1);
-        free_physical_page((uint32_t)(t[i] & ADDR_MASK));
+        free_physical_page(t[i] & ADDR_MASK);
     }
 }
 
@@ -137,9 +137,9 @@ void paging_destroy_dir(uint64_t *dir)
     for (int i = 0; i < 256; i++) {
         if (!(dir[i] & PTE_PRESENT)) continue;
         free_level(table(dir[i]), 3);
-        free_physical_page((uint32_t)(dir[i] & ADDR_MASK));
+        free_physical_page(dir[i] & ADDR_MASK);
     }
-    free_physical_page((uint32_t)V2P(dir));
+    free_physical_page(V2P(dir));
 }
 
 /* the page-table entry for a user address, made (with the tables above it) when `make` */
@@ -187,7 +187,7 @@ int paging_unmap_in(uint64_t *dir, uint64_t virt, uint64_t *phys_out)
 
 uint64_t paging_cow_flags(uint64_t phys, uint64_t flags)
 {
-    if ((flags & PTE_WRITABLE) && !(flags & PTE_SHARED) && page_is_shared((uint32_t)phys))
+    if ((flags & PTE_WRITABLE) && !(flags & PTE_SHARED) && page_is_shared(phys))
         flags = (flags & ~(uint64_t)PTE_WRITABLE) | PTE_COW;
     return flags;
 }
@@ -252,7 +252,7 @@ static int fork_level(uint64_t *src, uint64_t *dst, int level)
         uint64_t e = src[i];
         if (level == 1) {
             if (!(e & (PTE_PRESENT | PTE_SAVED))) continue;
-            if (page_ref_inc((uint32_t)(e & ADDR_MASK)) != 0) return -1;
+            if (page_ref_inc(e & ADDR_MASK) != 0) return -1;
             if ((e & PTE_WRITABLE) && !(e & PTE_SHARED)) {
                 e = (e & ~(uint64_t)PTE_WRITABLE) | PTE_COW;
                 src[i] = e;
@@ -290,10 +290,10 @@ int paging_cow_break(uint64_t *dir, uint64_t virt)
 {
     uint64_t *pte = pte_of(dir, virt, 0);
     if (!pte || !(*pte & PTE_PRESENT) || !(*pte & PTE_COW)) return 0;
-    uint32_t phys = (uint32_t)(*pte & ADDR_MASK);
+    uint64_t phys = *pte & ADDR_MASK;
     uint64_t flags = (*pte & ~ADDR_MASK & ~(uint64_t)PTE_COW) | PTE_WRITABLE;
     if (page_is_shared(phys)) {
-        uint32_t copy = alloc_physical_page();
+        uint64_t copy = alloc_user_page();
         if (!copy) return -1;
         memcpy(P2V(copy), P2V(phys), PAGE_SIZE);
         *pte = copy | flags;

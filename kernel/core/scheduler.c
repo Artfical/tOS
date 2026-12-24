@@ -125,6 +125,7 @@ static int task_spawn_internal(void (*entry)(void), const char *name, void *proc
     t->pgdir = pgdir;
     if (proc && current) t->user_data = current->user_data;      /* output goes to the spawner's window */
     t->pid = next_pid++;
+    t->start_ms = debugmon_uptime_ms64();
     t->thread_group = t->pid;
     t->tls_gdt_entry = -1;
     t->in_use = 1;
@@ -187,6 +188,7 @@ int task_spawn_user_thread(const registers_t *regs, uint64_t child_stack,
     t->uid = current ? current->uid : 0;
     t->gid = current ? current->gid : 0;
     t->pid = next_pid++;
+    t->start_ms = debugmon_uptime_ms64();
     t->thread_group = thread_group;
     t->clear_tid = clear_tid;
     t->tls_gdt_entry = tls_gdt_entry;
@@ -245,6 +247,7 @@ int task_spawn_fork(const registers_t *regs, const uint8_t *fpu, void *proc, uin
     t->uid = current->uid;
     t->gid = current->gid;
     t->pid = next_pid++;
+    t->start_ms = debugmon_uptime_ms64();
     t->thread_group = t->pid;
     t->fs_base = current->fs_base;
     t->gs_base = current->gs_base;
@@ -451,6 +454,14 @@ uint64_t timer_handler(uint64_t esp)
      * didn't hold up consistently across hypervisors.) */
     debugmon_tick();
     futex_wake_timeouts();
+    {
+        static uint64_t last;
+        uint32_t lo, hi;
+        asm volatile("rdtsc" : "=a"(lo), "=d"(hi));
+        uint64_t now = (uint64_t)hi << 32 | lo;
+        if (last && now > last) current->cpu_cycles += now - last;
+        last = now;
+    }
     current->cpu_ticks++;
     current->esp = esp;
 
@@ -595,6 +606,14 @@ uint32_t task_get_state(uint32_t pid)
     for (int i = 0; i < MAX_TASKS; i++)
         if (tasks[i].pid == pid) return tasks[i].state;
     return 0xFFFFFFFF;
+}
+
+uint64_t task_group_cpu_ms(uint32_t thread_group)
+{
+    uint64_t c = 0;
+    uint32_t per_ms = debugmon_get_tsc_per_ms();
+    for (int i = 0; i < MAX_TASKS; i++) if (tasks[i].in_use && tasks[i].thread_group == thread_group) c += tasks[i].cpu_cycles;
+    return per_ms ? c / per_ms : 0;
 }
 
 uint32_t task_get_cpu_ticks(uint32_t pid)

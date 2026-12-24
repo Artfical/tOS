@@ -45,6 +45,7 @@ int blockdev_register_usb(usb_msd_device_t *dev);
 int blockdev_unregister(blockdev_t *bd);      /* the device went away */
 
 int blockdev_count(void);
+ata_device_t *blockdev_ata(blockdev_t *bd);   /* the disk as tFS and the installer use it; 0 = they can't */
 blockdev_t *blockdev_get(int index);
 blockdev_t *blockdev_find(const char *name);
 

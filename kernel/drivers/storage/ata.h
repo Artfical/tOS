@@ -25,7 +25,9 @@
 #define ATA_STATUS_DRQ 0x08
 #define ATA_STATUS_DF  0x20
 #define ATA_STATUS_BSY 0x80
+struct blockdev;
 typedef struct {
+    struct blockdev *via;   /* not an IDE disk: a SATA or NVMe one, read and written through the block layer */
     uint16_t io_base;
     uint16_t ctrl_base;
     int present;
@@ -36,7 +38,7 @@ typedef struct {
     uint64_t sectors_48;
     char model[41];
 } ata_device_t;
-#define ATA_MAX_DEVICES 4
+#define ATA_MAX_DEVICES 12    /* 4 on IDE, the others through `via` */
 
 /* count is 1..256 sectors per call */
 
@@ -44,6 +46,7 @@ extern ata_device_t ata_devices[ATA_MAX_DEVICES];
 extern int ata_device_count;
 
 int ata_init(void);
+ata_device_t *ata_add_via(struct blockdev *bd, uint64_t sectors, const char *model);
 int ata_read_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, void *buf);
 int ata_write_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, const void *buf);
 int ata_flush(ata_device_t *dev);

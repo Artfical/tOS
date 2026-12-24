@@ -111,7 +111,8 @@ static void parse_multiboot2(uint32_t mb_info_addr, uint32_t *mem_upper, uint32_
             struct multiboot2_tag_mmap *mmap = (struct multiboot2_tag_mmap *)tag;
             struct multiboot2_mmap_entry *entry = mmap->entries;
             while ((uintptr_t)entry < (uintptr_t)tag + tag->size) {
-                if (entry->type == 1 && entry->addr < 0x100000000ULL && entry->len > *mem_upper * 1024ULL) {      /* (what is above 4 GB is not used: the pages in between are devices) */
+                if (entry->type == 1 && entry->addr >= 0x100000000ULL) memory_note_high(entry->addr, entry->len);
+                if (entry->type == 1 && entry->addr < 0x100000000ULL && entry->len > *mem_upper * 1024ULL) {
                     uint64_t end = entry->addr + entry->len;
                     if (end > *mem_upper * 1024ULL) {
                         *mem_upper = (uint32_t)(end / 1024);
@@ -139,6 +140,17 @@ static void parse_multiboot1(uint32_t mb_info_addr, uint32_t *mem_upper, uint32_
 
     if (flags & (1 << 0)) {
         *mem_upper = info[2];
+    }
+
+    if (flags & (1 << 6)) {                       /* the memory map: what is above 4 GB */
+        const uint8_t *e = (const uint8_t *)P2V(info[12]), *end = e + info[11];
+        while (e + 24 <= end) {
+            uint32_t size, type;
+            uint64_t addr, len;
+            memcpy(&size, e, 4); memcpy(&addr, e + 4, 8); memcpy(&len, e + 12, 8); memcpy(&type, e + 20, 4);
+            if (type == 1 && addr >= 0x100000000ULL) memory_note_high(addr, len);
+            e += size + 4;
+        }
     }
 
     if (flags & (1 << 3)) {
@@ -267,6 +279,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info_addr)
     kexec_set_memory(640, mem_upper);
 
     paging_init();
+    memory_high_init();
     if (have_initrd) bootsplash_set_initrd(initrd_start, initrd_end);
     bootsplash_paging_ready();
     bootsplash_progress(8);
@@ -410,7 +423,7 @@ void kernel_main(uint32_t magic, uint32_t mb_info_addr)
             /* recorded on its block device, so Disk Utility and df see the startup disk */
             for (int i = 0; i < blockdev_count(); i++) {
                 blockdev_t *bd = blockdev_get(i);
-                if (bd && bd->driver_data == tfs_instance.dev && !bd->mounted) {
+                if (bd && blockdev_ata(bd) == tfs_instance.dev && !bd->mounted) {
                     bd->mounted = 1;
                     strcpy(bd->mount_point, "/mnt");
                     strcpy(bd->fs_type, "tfsk");

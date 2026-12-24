@@ -115,7 +115,8 @@ static int count_procs(uint32_t *last)
     return c;
 }
 
-static char state_of(const proc_t *p) { return p->done ? 'Z' : 'R'; }
+static char state_of(proc_t *p) { return p->done ? 'Z' : p->stopped ? 'T' : p == proc_current() ? 'R' : 'S'; }
+static uint32_t threads_of(proc_t *p) { uint32_t n = task_group_count(p->pid); return n ? n : 1; }
 
 static int gen_stat_pid(proc_t *p, char *b, int cap)
 {
@@ -124,7 +125,16 @@ static int gen_stat_pid(proc_t *p, char *b, int cap)
     char st[2] = { state_of(p), 0 }; n = app(b, cap, n, st);
     n = app(b, cap, n, " "); n = app_u(b, cap, n, p->ppid);
     n = app(b, cap, n, " "); n = app_u(b, cap, n, p->pid); n = app(b, cap, n, " "); n = app_u(b, cap, n, p->pid);
-    n = app(b, cap, n, " 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+    task_t *t = task_by_pid(p->pid);
+    uint64_t size, rss;
+    lx_mem_usage(p, &size, &rss);
+    n = app(b, cap, n, " 0 -1 4194304 0 0 0 0 ");                               /* tty, its group, flags, faults; then times in 1/100 s */
+    n = app_u(b, cap, n, task_group_cpu_ms(p->pid) / 10);
+    n = app(b, cap, n, " 0 0 0 20 0 "); n = app_u(b, cap, n, threads_of(p));
+    n = app(b, cap, n, " 0 "); n = app_u(b, cap, n, t ? t->start_ms / 10 : 0);
+    n = app(b, cap, n, " "); n = app_u(b, cap, n, size * 1024);
+    n = app(b, cap, n, " "); n = app_u(b, cap, n, rss / 4);
+    n = app(b, cap, n, " 18446744073709551615 0 0 0 0 0 0 0 0 0 0 0 17 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
     return n;
 }
 
@@ -137,7 +147,18 @@ static int gen_status_pid(proc_t *p, char *b, int cap)
     n = app(b, cap, n, "\nTgid:\t"); n = app_u(b, cap, n, p->pid);
     n = app(b, cap, n, "\nPid:\t"); n = app_u(b, cap, n, p->pid);
     n = app(b, cap, n, "\nPPid:\t"); n = app_u(b, cap, n, p->ppid);
-    n = app(b, cap, n, "\nTracerPid:\t"); n = app_u(b, cap, n, p->tracer); n = app(b, cap, n, "\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nFDSize:\t256\nThreads:\t1\nVmPeak:\t0 kB\nVmSize:\t0 kB\nVmRSS:\t0 kB\nSigQ:\t0/0\nCapEff:\t0000003fffffffff\nCpus_allowed:\t1\n");
+    n = app(b, cap, n, "\nTracerPid:\t"); n = app_u(b, cap, n, p->tracer); task_t *t = task_by_pid(p->pid);
+    uint32_t ids[2] = { t ? t->uid : 0, t ? t->gid : 0 };
+    for (int k = 0; k < 2; k++) {
+        n = app(b, cap, n, k ? "\nGid:" : "\nUid:");
+        for (int i = 0; i < 4; i++) { n = app(b, cap, n, "\t"); n = app_u(b, cap, n, ids[k]); }
+    }
+    uint64_t size, rss;
+    lx_mem_usage(p, &size, &rss);
+    n = app(b, cap, n, "\nFDSize:\t512\nThreads:\t"); n = app_u(b, cap, n, threads_of(p));
+    n = app(b, cap, n, "\nVmPeak:\t"); n = app_u(b, cap, n, size); n = app(b, cap, n, " kB\nVmSize:\t"); n = app_u(b, cap, n, size);
+    n = app(b, cap, n, " kB\nVmRSS:\t"); n = app_u(b, cap, n, rss);
+    n = app(b, cap, n, " kB\nSigQ:\t0/0\nCapEff:\t0000003fffffffff\nCpus_allowed:\t1\n");
     return n;
 }
 
@@ -165,7 +186,13 @@ static int procfs_gen_i(const char *path, char *b, int cap)
             btime = days * 86400 + (uint64_t)t.hour * 3600 + (uint64_t)t.minute * 60 + (uint64_t)t.second - up / 100;
         }
         uint32_t last; int c = count_procs(&last);
-        int n = app(b, cap, 0, "cpu  0 0 0 0 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\nintr 0\nctxt 0\nbtime "); n = app_u(b, cap, n, btime);
+        uint64_t idle = task_group_cpu_ms(0) / 10, busy = up > idle ? up - idle : 0;
+        int n = 0;
+        for (int k = 0; k < 2; k++) {
+            n = app(b, cap, n, k ? "cpu0 " : "cpu  "); n = app_u(b, cap, n, busy);
+            n = app(b, cap, n, " 0 0 "); n = app_u(b, cap, n, idle); n = app(b, cap, n, " 0 0 0 0 0 0\n");
+        }
+        n = app(b, cap, n, "intr 0\nctxt 0\nbtime "); n = app_u(b, cap, n, btime);
         n = app(b, cap, n, "\nprocesses "); n = app_u(b, cap, n, last); n = app(b, cap, n, "\nprocs_running "); n = app_u(b, cap, n, (uint64_t)c);
         return app(b, cap, n, "\nprocs_blocked 0\n");
     }
@@ -206,7 +233,12 @@ static int procfs_gen_i(const char *path, char *b, int cap)
             return (int)p->auxv_len;
         }
         if (!strcmp(rest, "/environ") || !strcmp(rest, "/maps") || !strcmp(rest, "/smaps") || !strcmp(rest, "/mountinfo")) { b[0] = 0; return 0; }
-        if (!strcmp(rest, "/statm")) return app(b, cap, 0, "0 0 0 0 0 0 0\n");
+        if (!strcmp(rest, "/statm")) {
+            uint64_t size, rss;
+            lx_mem_usage(p, &size, &rss);
+            int n = app_u(b, cap, 0, size / 4); n = app(b, cap, n, " "); n = app_u(b, cap, n, rss / 4);
+            n = app(b, cap, n, " 0 0 0 "); n = app_u(b, cap, n, rss / 4); return app(b, cap, n, " 0\n");
+        }
         if (!strcmp(rest, "/limits")) return app(b, cap, 0, "Limit                     Soft Limit           Hard Limit           Units\nMax open files            256                  256                  files\n");
     }
     return -1;
@@ -234,7 +266,7 @@ static int procfs_stat_i(const char *path, vfs_entry_t *e)
     const char *rest;
     uint32_t pid = parse_pid(s, &rest);
     if (pid && find_pid(pid)) {
-        if (!*rest) { fill(e, s, 1, 100 + pid); return 0; }
+        if (!*rest) { task_t *t = task_by_pid(pid); fill(e, s, 1, 100 + pid); if (t) { e->uid = t->uid; e->gid = t->gid; } return 0; }      /* (ps and htop: whose it is) */
         if (!strcmp(rest, "/task")) {            /* a directory with one entry per thread: its link count is 2 + the threads (a browser counts them this way to know that it is alone) */
             uint32_t n = task_group_count(pid);
             fill(e, s, 1, PROCFS_TASKDIR_INO | (n < 1 ? 1 : n > 0xFFFF ? 0xFFFF : n));

@@ -13,7 +13,7 @@
  * same permission checks as the shell's. A fault in ring 3 ends that process, not the system.
  */
 
-#define PROC_MAX     40
+#define PROC_MAX     64
 #define PROC_MAX_FDS 512
 #define PROC_EXEC_MAX_ARGS 1024
 #define PROC_EXEC_MAX_ENV  1024
@@ -34,7 +34,7 @@
 #define PROC_FD_IS_PTS(v) ((v) <= -320 && (v) > -328)
 /* Pipes are shared between processes (fork, then the child's stdio): one table for the system,
  * a descriptor holds an end, PROC_FD_PIPE_*_BASE - index. */
-#define PROC_MAX_PIPES 128
+#define PROC_MAX_PIPES 512
 #define PROC_PIPE_CAPACITY 65536
 #define PROC_FD_PIPE_READ_BASE  (-1000)
 #define PROC_FD_PIPE_WRITE_BASE (-2000)
@@ -44,9 +44,9 @@
 #define PROC_FD_SPAIR(r, w) (PROC_FD_SPAIR_BASE - ((r) * PROC_MAX_PIPES + (w)))
 #define PROC_FD_SPAIR_R(v) ((PROC_FD_SPAIR_BASE - (v)) / PROC_MAX_PIPES)
 #define PROC_FD_SPAIR_W(v) ((PROC_FD_SPAIR_BASE - (v)) % PROC_MAX_PIPES)
-#define PROC_MAX_EVENTFDS 8
-#define PROC_FD_EVENTFD_BASE    (-48)   /* eventfd i is -48 - i */
-#define PROC_FD_SOCK_BASE       (-64)   /* socket i (kernel/net/lsock.c) is -64 - i, 32 of them */
+#define PROC_MAX_EVENTFDS 64
+#define PROC_FD_EVENTFD_BASE    (-3000)   /* eventfd i is this - i */
+#define PROC_FD_SOCK_BASE       (-4000)   /* socket i (kernel/net/lsock.c, LSOCK_MAX of them) is this - i */
 
 typedef struct {
     uint8_t used;
@@ -69,10 +69,11 @@ typedef struct {
     uint32_t read_refs;                 /* descriptors on its ends, in every process */
     uint32_t write_refs;
     uint8_t *data;                      /* PROC_PIPE_CAPACITY bytes, while it is used */
+    uint64_t total;                     /* bytes ever written to it (descriptors sent along belong to a place in the stream) */
 } proc_pipe_t;
 
 /* one descriptor an epoll instance watches (epoll_ctl), level-triggered */
-#define PROC_MAX_EPOLL_WATCH 32
+#define PROC_MAX_EPOLL_WATCH 512
 typedef struct {
     int epfd, fd;           /* user descriptor numbers; epfd 0 = a free entry */
     uint32_t events;

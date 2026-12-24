@@ -65,7 +65,7 @@ static int elf32_map_page(uint64_t *pgdir, uint32_t page)
 {
     if (paging_virt_to_phys(pgdir, page) != 0) return 0;
 
-    uint32_t phys = alloc_physical_page();
+    uint64_t phys = alloc_user_page();
     if (!phys) return -1;
     memset(P2V(phys), 0, PAGE_SIZE);
     if (paging_map_in(pgdir, page, phys, PTE_USER | PTE_WRITABLE) != 0) {
@@ -162,7 +162,7 @@ static int elf32_load(const char *path, int fd, uint32_t file_size, uint64_t *pg
             uint32_t page_left = PAGE_SIZE - (va & (PAGE_SIZE - 1u));
             uint32_t n = remaining < page_left ? remaining : page_left;
             if (elf32_read_exact(path, fd, file_size, offset, chunk_buf, n) != 0) return -1;
-            uint32_t phys = paging_virt_to_phys(pgdir, va);
+            uint64_t phys = paging_virt_to_phys(pgdir, va);
             if (!phys) return -1;
             memcpy(P2V(phys), chunk_buf, n);
             va += n;

@@ -30,7 +30,8 @@ tOS is a **monolithic kernel**: the scheduler, memory manager, file systems, net
 
 - **Paging:** every process has its own page directory. The kernel's half of the address space is shared but is not accessible to user code; the user half holds only that program's code, heap, stacks and mappings, and all of it is freed when the program ends.
 - **System-call pointers are checked:** a pointer a program passes to the kernel is checked against that program's own page tables, so a pointer into the kernel, or into a hole, is refused instead of followed.
-- **The kernel heap** is a first-fit allocator that checks itself: links and block headers are bounds-checked, a canary after every block catches overruns when it is freed, and double frees and frees of non-heap pointers are reported instead of acted on. A corrupted free list is reported once and the allocator carries on.
+- **Memory above 4 GB** is given to programs first. The kernel's heap, page tables and what a device reads or writes stay below 4 GB, as many devices take only 32-bit addresses. Up to 64 GB is used.
+- **The kernel heap** keeps its free blocks in lists by size, so finding room takes the same few steps however full it is; free neighbours are joined, and a large free end goes back to the page allocator. It checks itself: links and block headers are bounds-checked, a canary after every block catches overruns when it is freed, and double frees and frees of non-heap pointers are reported instead of acted on. A corrupted free list is reported once and the allocator carries on.
 - **`mmap`** and friends give Linux programs anonymous memory, file mappings and shared memory.
 
 ## Tasks and processes

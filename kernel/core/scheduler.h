@@ -47,6 +47,8 @@ typedef struct task {
     uint64_t *pgdir;        /* the address space of a user process (NULL = the kernel's) */
     void *proc;             /* the process this task is, if any (see proc.h) */
     uint8_t fpu_state[512] __attribute__((aligned(16)));
+    uint64_t cpu_cycles;     /* how long it has run (TSC) */
+    uint64_t start_ms;       /* since when it is there (uptime) */
     int nofollow;            /* vfs_lstat is looking (vfs.c) */
 } task_t;
 
@@ -86,6 +88,7 @@ uint32_t task_get_pid(void);
 const char *task_get_name(uint32_t pid);
 uint32_t task_get_state(uint32_t pid);
 uint32_t task_get_cpu_ticks(uint32_t pid);
+uint64_t task_group_cpu_ms(uint32_t thread_group);       /* how long a program's threads have run (0: the idle task) */
 void     task_get_cred(uint32_t *uid, uint32_t *gid);
 void     task_set_cred(uint32_t uid, uint32_t gid);
 uint32_t task_get_uid(uint32_t pid);

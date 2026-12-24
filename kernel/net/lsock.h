@@ -7,7 +7,7 @@
  * Every call answers at once; blocking ones are done by the caller (syscall.c) waiting with
  * lsock_pump() in between. Results are Linux error numbers, negative. */
 
-#define LSOCK_MAX 64
+#define LSOCK_MAX 256
 
 int      lsock_create(int domain, int type, int protocol);
 void     lsock_close(int s);             /* one descriptor fewer: the last one closes it */
@@ -30,6 +30,8 @@ int      lsock_unix_bind(int s, const char *abs_path);       /* abs_path: the fi
 int      lsock_unix_path_bound(const char *abs_path);         /* a bound socket's file */
 int      lsock_unix_connect(int s, const char *abs_path);    /* 0, or -ECONNREFUSED */
 int      lsock_unix_pair(int *a, int *b);     /* two connected AF_UNIX sockets (socketpair): 0, or an error */
+void     lsock_unix_pos(int s, uint64_t *written, uint64_t *read);
+uint32_t lsock_unix_room(int s);             /* how much can be sent now (1 where sending says what is wrong) */
 int      lsock_unix_peer(int s);              /* the socket on the other end, or -1 */
 void     lsock_pump(void);                    /* moves the network along, if any socket is open */
 

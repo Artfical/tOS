@@ -17,7 +17,7 @@
  * past that cannot be started from there (kexec refuses an image that overlaps its own source: build 580,
  * 2.6 MB larger, ended past 574-576's 0x20A15000-0x20A1E000). It went from 504 to 503 MB when the kernel
  * gained the Linux ABI and sockets, so the kernel still ends below 583-592's 0x20596000-0x20597000. */
-static char heap[489 * 1024 * 1024];     /* 1 MB less for the page allocator and shared file positions (before that for asking a Linux program before its window closes), so the kernel ends below the previous release's end again */
+static char heap[484 * 1024 * 1024];     /* 5 MB less for more programs, pipes and sockets at once, memory above 4 GB and real figures in /proc (before that for the page allocator and shared file positions), so the kernel ends below the previous release's end again */
 
 void tos_module_init(void);
 void tosgui_module_init(void);

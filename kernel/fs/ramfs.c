@@ -292,6 +292,7 @@ static uint32_t make_inode(const char *name, uint32_t mode, uint32_t parent_ino)
     ramfs_inode_t *n = iget(ino);
     n->ino = ino;
     n->mode = mode;
+    n->socket = 0;
     n->uid = 0; n->gid = 0;
     n->data = 0;
     n->size = 0;
@@ -417,13 +418,12 @@ int ramfs_vfs_write(int fd, const void *buf, uint32_t size)
         if (new_size > cap) {
             uint32_t newcap = new_size;
             if (new_size >= 65536 && cap * 2 > newcap) newcap = cap * 2;
-            uint8_t *new_data = malloc(newcap);
-            if (!new_data && newcap > new_size) { newcap = new_size; new_data = malloc(newcap); }
+            uint8_t *new_data = krealloc(n->data, newcap);              /* (in place where there is room behind it) */
+            if (!new_data && newcap > new_size) { newcap = new_size; new_data = krealloc(n->data, newcap); }
             if (!new_data) {
                 serial_write("ramfs: no memory for a file of that size\n");
                 return -1;
             }
-            if (n->data) { memcpy(new_data, n->data, n->size); free(n->data); }
             n->data = new_data;
             n->blocks = newcap;
         }
@@ -444,9 +444,8 @@ static int ramfs_truncate(int fd, uint32_t size)
     if (size > n->size) {
         uint32_t cap = n->data ? (n->blocks > n->size ? n->blocks : n->size) : 0;
         if (size > cap) {
-            uint8_t *nd = malloc(size);
+            uint8_t *nd = krealloc(n->data, size);
             if (!nd) return -1;
-            if (n->data) { memcpy(nd, n->data, n->size); free(n->data); }
             n->data = nd;
             n->blocks = size;
         }
@@ -651,11 +650,22 @@ int ramfs_vfs_stat(const char *path, vfs_entry_t *entry)
     entry->size = n->size;
     entry->is_dir = (n->mode & S_IFDIR) ? 1 : 0;
     entry->inode = n->ino;
-    entry->mode = n->mode;
+    entry->mode = n->socket ? 0xC000u | (n->mode & 07777u) : n->mode;
     entry->uid = n->uid;
     entry->gid = n->gid;
     entry->mtime = n->mtime;
     return 0;
+}
+
+int ramfs_mark_socket(const char *abs_path)
+{
+    task_preempt_disable();
+    int ino = resolve_path(abs_path, 0);
+    ramfs_inode_t *n = ino > 0 ? iget((uint32_t)ino) : 0;
+    int ok = n && !(n->mode & S_IFDIR);
+    if (ok) n->socket = 1;
+    task_preempt_enable();
+    return ok ? 0 : -1;
 }
 
 int ramfs_set_mtime(const char *abs_path, uint32_t t)

@@ -35,10 +35,15 @@ void *krealloc(void *ptr, size_t size);
 void *kcalloc(size_t num, size_t size);
 void memory_get_usage(uint32_t *total_kb, uint32_t *used_kb);
 
-uint32_t alloc_physical_page(void);
-void free_physical_page(uint32_t addr);             /* with page_ref_inc: drops one owner */
-int  page_ref_inc(uint32_t addr);                    /* one more owner (fork); 0 = ok */
-int  page_is_shared(uint32_t addr);
+uint32_t alloc_physical_page(void);                  /* below 4 GB: page tables, what a device is given */
+uint64_t alloc_user_page(void);                      /* a program's page: above 4 GB while there is one, else below */
+void free_physical_page(uint64_t addr);             /* with page_ref_inc: drops one owner */
+int  page_ref_inc(uint64_t addr);                    /* one more owner (fork); 0 = ok */
+int  page_is_shared(uint64_t addr);
+void memory_note_high(uint64_t base, uint64_t len);  /* the boot loader's map: memory above 4 GB (before paging_init) */
+void memory_high_init(void);                         /* after paging_init: it can be given out */
+int  memory_high_range(int i, uint64_t *base, uint64_t *len);   /* what was noted; 0 = no more */
+uint64_t memory_top(void);                           /* the end of the memory there is */
 uint32_t get_total_pages(void);
 uint32_t get_used_pages(void);
 

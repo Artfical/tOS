@@ -61,6 +61,7 @@ typedef struct {
 } nvme_device_t;
 
 int nvme_init(nvme_device_t *dev);
+int nvme_flush(nvme_device_t *dev);
 int nvme_read(nvme_device_t *dev, uint64_t lba, uint32_t count, void *buf);
 int nvme_write(nvme_device_t *dev, uint64_t lba, uint32_t count, const void *buf);
 #endif

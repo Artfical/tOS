@@ -138,7 +138,7 @@ static void unmap_level(uint64_t *t, int level, uint64_t base, uint64_t start, u
         if (!(t[i] & PTE_PRESENT) && !(level == 1 && (t[i] & PTE_SAVED))) continue;
         uint64_t phys = t[i] & 0x000FFFFFFFFFF000ull;
         if (level == 1) {
-            free_physical_page((uint32_t)phys);
+            free_physical_page(phys);
             t[i] = 0;
             asm volatile("invlpg (%0)" : : "r"(lo) : "memory");
             continue;
@@ -146,7 +146,7 @@ static void unmap_level(uint64_t *t, int level, uint64_t base, uint64_t start, u
         uint64_t *next = (uint64_t *)P2V(phys);
         unmap_level(next, level - 1, lo, start, end);
         if (start <= lo && end >= hi) {                     /* the whole table: it goes too */
-            free_physical_page((uint32_t)phys);
+            free_physical_page(phys);
             t[i] = 0;
         }
     }
@@ -320,11 +320,36 @@ static int fault_in(proc_t *p, uint64_t addr, int write)
         protect_level(p->pgdir, 4, 0, page, page + PAGE_SIZE, pte_flags(prot));
         return 1;
     }
-    uint32_t phys = alloc_physical_page();
+    uint64_t phys = alloc_user_page();
     if (!phys) return 0;
     memset(P2V(phys), 0, PAGE_SIZE);
     if (paging_map_in(p->pgdir, page, phys, pte_flags(prot)) != 0) { free_physical_page(phys); return 0; }
     return 1;
+}
+
+static uint64_t count_pages(uint64_t *t, int level, int entries)
+{
+    uint64_t n = 0;
+    for (int i = 0; i < entries; i++) {
+        if (level == 1) { if (t[i] & (PTE_PRESENT | PTE_SAVED)) n++; continue; }
+        if ((t[i] & PTE_PRESENT) && !(t[i] & PTE_HUGE)) n += count_pages((uint64_t *)P2V(t[i] & 0x000FFFFFFFFFF000ull), level - 1, 512);
+    }
+    return n;
+}
+
+void lx_mem_usage(void *proc, uint64_t *size_kb, uint64_t *rss_kb)
+{
+    proc_t *p = (proc_t *)proc;
+    uint64_t size = 0, pages = 0;
+    task_preempt_disable();                                  /* (it may end meanwhile) */
+    if (p->used && !p->done && p->pgdir) {
+        pages = count_pages(p->pgdir, 4, 256);               /* the lower half: the program's */
+        mm64_t *mm = mm_of(p);
+        if (mm) for (int i = 0; i < mm->n; i++) size += (mm->v[i].end - mm->v[i].start) / 1024;
+    }
+    task_preempt_enable();
+    *rss_kb = pages * 4;
+    *size_kb = size > pages * 4 ? size : pages * 4;
 }
 
 /* /proc/PID/maps: the regions of a 64-bit program (permissions, no file names) */
@@ -380,14 +405,14 @@ static int load_file_bytes(proc_t *p, const char *path, uint64_t off, uint64_t v
     if (!buf) return -1;
     while (n) {
         uint64_t page = va & ~0xFFFull;
-        uint32_t phys = (uint32_t)paging_virt_to_phys(p->pgdir, page);
+        uint64_t phys = paging_virt_to_phys(p->pgdir, page);
         if (!phys) {
-            phys = alloc_physical_page();
+            phys = alloc_user_page();
             if (!phys) { free(buf); return -1; }
             memset(P2V(phys), 0, PAGE_SIZE);
             if (paging_map_in(p->pgdir, page, phys, pte_flags(prot)) != 0) { free(buf); return -1; }
         } else {
-            phys &= ~0xFFFu;
+            phys &= ~0xFFFull;
         }
         uint64_t in_page = PAGE_SIZE - (va & 0xFFF);
         uint64_t chunk = n < in_page ? n : in_page;
@@ -406,7 +431,7 @@ static int load_file_bytes(proc_t *p, const char *path, uint64_t off, uint64_t v
  * same copy-on-write as after a fork). Only whole pages that lie inside the file's bytes are shared; the first and last page of a segment are read as usual. */
 #define IMG_MIN_BYTES (8u << 20)
 #define IMG_FILES 4
-static struct { char path[VFS_NAME_LEN]; uint32_t size, npages; uint32_t *pg; } img[IMG_FILES];
+static struct { char path[VFS_NAME_LEN]; uint32_t size, npages; uint64_t *pg; } img[IMG_FILES];
 
 static int img_slot(const char *path)
 {
@@ -423,9 +448,9 @@ static int img_slot(const char *path)
     }
     if (free_slot < 0 || size < IMG_MIN_BYTES) return -1;
     uint32_t np = (size + PAGE_SIZE - 1) / PAGE_SIZE;
-    uint32_t *pg = (uint32_t *)malloc(np * sizeof(uint32_t));
+    uint64_t *pg = (uint64_t *)malloc(np * sizeof(uint64_t));
     if (!pg) return -1;
-    memset(pg, 0, np * sizeof(uint32_t));
+    memset(pg, 0, np * sizeof(uint64_t));
     strncpy(img[free_slot].path, path, VFS_NAME_LEN - 1);
     img[free_slot].path[VFS_NAME_LEN - 1] = 0;
     img[free_slot].size = size; img[free_slot].npages = np; img[free_slot].pg = pg;
@@ -433,11 +458,11 @@ static int img_slot(const char *path)
 }
 
 /* the page `idx` of the file, read in when first asked for; 0 = none */
-static uint32_t img_page(int slot, uint32_t idx)
+static uint64_t img_page(int slot, uint32_t idx)
 {
     if (idx >= img[slot].npages) return 0;
     if (!img[slot].pg[idx]) {
-        uint32_t ph = alloc_physical_page();
+        uint64_t ph = alloc_user_page();
         if (!ph) return 0;
         int got = fsbridge_read(img[slot].path, P2V(ph), PAGE_SIZE, idx * PAGE_SIZE);
         if (got < 0) { free_physical_page(ph); return 0; }
@@ -458,7 +483,7 @@ static int load_file_shared(proc_t *p, const char *path, uint64_t off, uint64_t 
     if (hi <= lo) return 0;
     uint64_t v;
     for (v = lo; v < hi; v += PAGE_SIZE) {
-        uint32_t ph = img_page(slot, (uint32_t)((off + (v - va)) / PAGE_SIZE));
+        uint64_t ph = img_page(slot, (uint32_t)((off + (v - va)) / PAGE_SIZE));
         if (!ph) break;
         if (paging_virt_to_phys(p->pgdir, v)) break;                       /* already something there: left to the caller */
         if (page_ref_inc(ph) != 0) break;
@@ -479,7 +504,7 @@ static const char *fd_path(proc_t *p, int fd)
  * A file's shared pages are kept in a segment (by the file's name) that outlives the mappings until the file is removed;
  * they start as the file's bytes, and what is written into them is not written back to the file. ---- */
 #define SHSEGS 1024                      /* (Firefox keeps hundreds of shared memories: each a memfd) */
-typedef struct { int used, orphan; char path[VFS_NAME_LEN]; uint32_t npages; uint32_t *pg; } shseg_t;   /* orphan: the file was unlinked, the mappings (and a descriptor) still name it */
+typedef struct { int used, orphan; char path[VFS_NAME_LEN]; uint32_t npages; uint64_t *pg; } shseg_t;   /* orphan: the file was unlinked, the mappings (and a descriptor) still name it */
 extern int lx_path_in_use(const char *path);          /* syscall.c */
 static shseg_t *shsegs;                                   /* the table is made when the first is needed: it is big, and most runs never map a file shared */
 static int shsegs_ready(void)
@@ -496,18 +521,18 @@ static shseg_t *shseg_find(const char *path)
 }
 
 /* page idx of the file's segment (made when first asked for, from the file's bytes); 0 when out of memory */
-static uint32_t shseg_page(shseg_t *s, uint32_t idx)
+static uint64_t shseg_page(shseg_t *s, uint32_t idx)
 {
     if (idx >= s->npages) {
         uint32_t nn = idx + 16;
-        uint32_t *np = (uint32_t *)malloc(nn * sizeof(uint32_t));
+        uint64_t *np = (uint64_t *)malloc(nn * sizeof(uint64_t));
         if (!np) return 0;
-        memset(np, 0, nn * sizeof(uint32_t));
-        if (s->pg) { memcpy(np, s->pg, s->npages * sizeof(uint32_t)); free(s->pg); }
+        memset(np, 0, nn * sizeof(uint64_t));
+        if (s->pg) { memcpy(np, s->pg, s->npages * sizeof(uint64_t)); free(s->pg); }
         s->pg = np; s->npages = nn;
     }
     if (!s->pg[idx]) {
-        uint32_t phys = alloc_physical_page();
+        uint64_t phys = alloc_user_page();
         if (!phys) return 0;
         memset(P2V(phys), 0, PAGE_SIZE);
         uint8_t *buf = (uint8_t *)malloc(PAGE_SIZE);
@@ -570,12 +595,12 @@ static int map_shared(proc_t *p, const char *path, uint64_t off, uint64_t start,
         if (!seg) return -1;
     }
     for (uint64_t va = start; va < start + size; va += PAGE_SIZE) {
-        uint32_t phys;
+        uint64_t phys;
         if (seg) {
             phys = shseg_page(seg, (uint32_t)((off + (va - start)) / PAGE_SIZE));
             if (!phys || page_ref_inc(phys) != 0) return -1;
         } else {
-            phys = alloc_physical_page();
+            phys = alloc_user_page();
             if (!phys) return -1;
             memset(P2V(phys), 0, PAGE_SIZE);
         }
@@ -630,9 +655,9 @@ static uint64_t sys_mmap(uint64_t addr, uint64_t len, uint32_t prot, uint32_t fl
     if (path && !strcmp(path, "/dev/fb0")) {                 /* the window's pixels: its pages, shared with the desktop that draws them */
         if (!fbwin_active()) { vma_remove(p, start, start + size); return (uint64_t)-ENODEV; }
         for (uint64_t va = start; va < start + size; va += PAGE_SIZE) {
-            uint32_t phys = fbwin_page((int)((off + (va - start)) / PAGE_SIZE));
+            uint64_t phys = fbwin_page((int)((off + (va - start)) / PAGE_SIZE));
             if (!phys) {                                    /* past the last row: nothing there */
-                phys = alloc_physical_page();
+                phys = alloc_user_page();
                 if (!phys) { vma_remove(p, start, start + size); return (uint64_t)-ENOMEM; }
                 memset(P2V(phys), 0, PAGE_SIZE);
             } else if (page_ref_inc(phys) != 0) { vma_remove(p, start, start + size); return (uint64_t)-ENOMEM; }
@@ -679,7 +704,7 @@ static uint64_t sys_munmap(uint64_t addr, uint64_t len)
 
 /* ---- System V shared memory (shmget, shmat, shmdt, shmctl): MIT-SHM, which cairo uses to give the X server a picture without sending it ---- */
 #define SYSV_SEGS 64
-typedef struct { int used, removed, key; uint32_t size, npages, nattch, mode; uint32_t *pg; uint32_t cpid; uint64_t ctime; } sysv_seg_t;
+typedef struct { int used, removed, key; uint32_t size, npages, nattch, mode; uint64_t *pg; uint32_t cpid; uint64_t ctime; } sysv_seg_t;
 static sysv_seg_t sysv[SYSV_SEGS];
 typedef struct { uint32_t pid; uint64_t addr; int seg; } sysv_att_t;
 static sysv_att_t sysv_att[256];
@@ -711,10 +736,10 @@ static uint64_t sys_shmget(int key, uint64_t size, uint32_t flg)
     sysv_seg_t *g = &sysv[slot];
     memset(g, 0, sizeof(*g));
     g->npages = (uint32_t)((size + 0xFFF) / PAGE_SIZE);
-    g->pg = (uint32_t *)malloc(g->npages * sizeof(uint32_t));
+    g->pg = (uint64_t *)malloc(g->npages * sizeof(uint64_t));
     if (!g->pg) { memset(g, 0, sizeof(*g)); return (uint64_t)-ENOMEM; }
     for (uint32_t i = 0; i < g->npages; i++) {
-        uint32_t ph = alloc_physical_page();
+        uint64_t ph = alloc_user_page();
         if (!ph) { g->npages = i; sysv_release(g); return (uint64_t)-ENOMEM; }
         memset(P2V(ph), 0, PAGE_SIZE);
         g->pg[i] = ph;
@@ -1174,8 +1199,11 @@ static uint64_t sys_msg(int send, int fd, uint64_t msg, uint32_t flags, register
     uint64_t name = m[0], namelen = (uint32_t)m[1], iov = m[2], iovlen = m[3];
     if (iovlen > 1024 || !lx_user_range_ok(iov, iovlen * 16)) return (uint64_t)-EFAULT;
     const uint64_t *v = (const uint64_t *)(uintptr_t)iov;
-    uint64_t total = 0;
+    uint64_t total = 0, want = 0, since = 0;
     uint64_t control = m[4], controllen = m[5];
+    uint32_t room = 0;
+    int groups[8], ng = 0, held = 0;
+    for (uint64_t i = 0; i < iovlen; i++) want += v[2 * i + 1];
     if (send && control && controllen >= 16 && lx_user_range_ok(control, controllen)) {      /* SCM_RIGHTS: descriptors travel with the data */
         const uint8_t *c = (const uint8_t *)(uintptr_t)control;
         uint64_t off = 0;
@@ -1184,43 +1212,62 @@ static uint64_t sys_msg(int send, int fd, uint64_t msg, uint32_t flags, register
             int32_t level, type;
             memcpy(&clen, c + off, 8); memcpy(&level, c + off + 8, 4); memcpy(&type, c + off + 12, 4);
             if (clen < 16 || off + clen > controllen) break;
-            if (level == 1 && type == 1) {
+            if (level == 1 && type == 1 && clen >= 20 && ng < 8) {
                 int fds[64], n = (int)((clen - 16) / 4);
                 if (n > 64) n = 64;
                 memcpy(fds, c + off + 16, (size_t)n * 4);
-                int rc = scm_send_fds(fd, fds, n);
-                if (rc < 0) return (uint64_t)(int64_t)rc;
+                if (!held) {                                 /* they belong to the bytes written next: no other thread's may come between */
+                    int rc = scm_begin(fd, flags, &room);
+                    if (rc < 0) return (uint64_t)(int64_t)rc;
+                    held = 1;
+                }
+                int rc = scm_send_fds(fd, fds, n, (uint32_t)want);
+                if (rc < 0) { for (int k = 0; k < ng; k++) scm_sent(groups[k], 0); task_preempt_enable(); return (uint64_t)(int64_t)rc; }
+                groups[ng++] = rc;
             }
             off += (clen + 7) & ~7ull;
         }
     }
+    if (!send) since = scm_read_pos(fd);
+    uint64_t bad = 0;
     for (uint64_t i = 0; i < iovlen; i++) {
-        if (!v[2 * i + 1]) continue;
-        uint64_t n;
-        if (send) n = call32(369, (uint64_t)fd, v[2 * i], v[2 * i + 1], flags, i ? 0 : name, i ? 0 : namelen, r);
-        else n = call32(371, (uint64_t)fd, v[2 * i], v[2 * i + 1], flags | (i ? 0x40u : 0), i ? 0 : name,
-                        i ? 0 : (name ? msg + 8 : 0), r);
-        if ((int64_t)n < 0) { if (total) break; return n; }
+        uint64_t at = v[2 * i], left = v[2 * i + 1], n;
+        if (!left) continue;
+        if (held) {                                          /* what there is room for now goes with the descriptors, the rest may wait */
+            uint64_t len = left < room ? left : room;
+            n = call32(369, (uint64_t)fd, at, len, flags, i ? 0 : name, i ? 0 : namelen, r);
+            held = 0;
+            task_preempt_enable();
+            if ((int64_t)n < 0) { bad = n; break; }
+            total += n; at += n; left -= n;
+            if (n < len) break;
+            if (!left) continue;
+        }
+        if (send) n = call32(369, (uint64_t)fd, at, left, flags, i ? 0 : name, i ? 0 : namelen, r);
+        else n = call32(371, (uint64_t)fd, at, left, flags | (total ? 0x40u : 0), i ? 0 : name, i ? 0 : (name ? msg + 8 : 0), r);
+        if ((int64_t)n < 0) { bad = n; break; }
         total += n;
-        if (n < v[2 * i + 1]) break;
+        if (n < left) break;
+        if (!send && scm_passed(fd, since)) break;           /* a message's end */
     }
+    if (held) task_preempt_enable();
+    for (int k = 0; k < ng; k++) scm_sent(groups[k], (uint32_t)total);
+    if (bad && !total) return bad;
     if (!send) {
-        int got = 0, fds[64];
-        if (control && controllen >= 20 && lx_user_range_ok(control, controllen)) {
-            int maxfds = (int)((controllen - 16) / 4);
-            if (maxfds > 64) maxfds = 64;
-            got = scm_recv_fds(fd, fds, maxfds);
-            if (got > 0) {
-                uint8_t *c = (uint8_t *)(uintptr_t)control;
-                uint64_t clen = 16 + (uint64_t)got * 4;
-                int32_t level = 1, type = 1;
-                memcpy(c, &clen, 8); memcpy(c + 8, &level, 4); memcpy(c + 12, &type, 4);
-                memcpy(c + 16, fds, (size_t)got * 4);
-                m[5] = (clen + 7) & ~7ull;
-            }
+        int got = 0, fds[64], maxfds = 0, lost = 0;
+        if (control && controllen >= 20 && lx_user_range_ok(control, controllen)) maxfds = (int)((controllen - 16) / 4);
+        if (maxfds > 64) maxfds = 64;
+        if (!(flags & 2u)) got = scm_recv_fds(fd, since, fds, maxfds, (flags & 0x40000000u) != 0, &lost);     /* (MSG_PEEK leaves them) */
+        if (got > 0) {
+            uint8_t *c = (uint8_t *)(uintptr_t)control;
+            uint64_t clen = 16 + (uint64_t)got * 4;
+            int32_t level = 1, type = 1;
+            memcpy(c, &clen, 8); memcpy(c + 8, &level, 4); memcpy(c + 12, &type, 4);
+            memcpy(c + 16, fds, (size_t)got * 4);
+            m[5] = (clen + 7) & ~7ull;
         }
         if (got <= 0) m[5] = 0;
-        ((uint32_t *)m)[12] = 0;                                              /* no flags */
+        ((uint32_t *)m)[12] = lost ? 8 : 0;                                   /* MSG_CTRUNC */
     }
     return total;
 }
@@ -1239,7 +1286,7 @@ static void discard_level(uint64_t *t, int level, uint64_t base, uint64_t start,
         if (t[i] & PTE_SHARED) continue;
         t[i] = 0;
         asm volatile("invlpg (%0)" : : "r"(lo) : "memory");
-        free_physical_page((uint32_t)phys);                   /* (one owner fewer, where a fork shares it) */
+        free_physical_page(phys);                   /* (one owner fewer, where a fork shares it) */
     }
 }
 

@@ -39,7 +39,7 @@ The `disk` command and Disk Utility can look at, mount, format and grow disks of
 | Btrfs | Linux, with checksums |
 | XFS | Linux; version 5 volumes. `disk format` makes a Linux-compatible volume |
 
-Disks are found on IDE, AHCI, NVMe and USB.
+Disks are found on IDE, SATA (AHCI), NVMe and USB. tOS installs on an IDE, SATA or NVMe disk (SATA and NVMe from 0.9.183 on).
 
 ```
 disk list                          # the disks tOS found

@@ -72,6 +72,7 @@ int proc_pipe_alloc(void)
         if (!data) { pipes[i].used = 0; return -1; }
         pipes[i].data = data;
         pipes[i].head = pipes[i].tail = pipes[i].count = 0;
+        pipes[i].total = 0;
         pipes[i].read_refs = pipes[i].write_refs = 1;
         return i;
     }
@@ -91,7 +92,7 @@ void proc_pipe_unref(int index, int write_end)
     proc_pipe_t *pp = proc_pipe(index);
     if (!pp) return;
     if (write_end) { if (pp->write_refs) pp->write_refs--; }
-    else if (pp->read_refs) pp->read_refs--;
+    else if (pp->read_refs && --pp->read_refs == 0) scm_drop(index);     /* descriptors on their way to the end that closed go nowhere */
     if (!pp->read_refs && !pp->write_refs) {
         uint8_t *d = pp->data;
         pp->data = 0;
@@ -174,7 +175,7 @@ static int proc_map_stack(uint64_t *dir)
 {
     if (!dir) return -1;
     for (int i = 1; i <= USER_STACK_PAGES; i++) {
-        uint32_t phys = alloc_physical_page();
+        uint64_t phys = alloc_user_page();
         if (!phys) return -1;
         memset(P2V(phys), 0, PAGE_SIZE);
         if (paging_map_in(dir, USER_STACK_TOP - i * PAGE_SIZE, phys,
@@ -190,7 +191,7 @@ static int proc_write_user(uint64_t *dir, uint32_t dst, const void *src, uint32_
 {
     const uint8_t *bytes = (const uint8_t *)src;
     while (size) {
-        uint32_t phys = paging_virt_to_phys(dir, dst);
+        uint64_t phys = paging_virt_to_phys(dir, dst);
         if (!phys) return -1;
         uint32_t n = PAGE_SIZE - (dst & (PAGE_SIZE - 1u));
         if (n > size) n = size;
@@ -440,7 +441,7 @@ static int proc_spawn_argv_locked(const char *path, const char *const argv[], co
     uint32_t pages = (mem_size + PAGE_SIZE - 1) / PAGE_SIZE;
     int ok = 1;
     for (uint32_t i = 0; i < pages && ok; i++) {
-        uint32_t phys = alloc_physical_page();
+        uint64_t phys = alloc_user_page();
         if (!phys || paging_map_in(dir, USER_CODE_BASE + i * PAGE_SIZE, phys,
                                    PTE_USER | PTE_WRITABLE) != 0) {
             ok = 0;

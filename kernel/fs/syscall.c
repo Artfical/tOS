@@ -448,15 +448,17 @@ static uint32_t bsd_flock(int fd, int op)
     return (uint32_t)lock_add(1, p->pid, path, 0, UINT64_MAX, what == 2);
 }
 
-/* Descriptors passed over a socketpair (SCM_RIGHTS): sendmsg parks a copy of each in a table of its own and
- * queues it for the pipe the other end reads; the next recvmsg there installs them in the receiver. */
+/* Descriptors passed over a socket (SCM_RIGHTS): sendmsg parks a copy of each in a table of its own and queues it for the stream the other end reads,
+ * with the place of its message in it. As on Linux a read stops at the end of a message that has descriptors, and the recvmsg that reads the message
+ * gets them. (Handed out by order alone, two short messages in a row gave both their descriptors with the first: Wine's server found none with the
+ * second and let its client go.) */
 static int sock_of_fwd(proc_t *p, int fd);
 void lx_shseg_drop(const char *path);                 /* linux64.c: what a file shared through MAP_SHARED */
 void lx_shseg_rename(const char *from, const char *to);
-#define SCM_QMAX 256                                   /* descriptors in flight (a message may carry up to 64: Firefox sends a dozen at once) */
+#define SCM_QMAX 512                                   /* descriptors in flight (a message may carry up to 64: Firefox sends a dozen at once) */
 static proc_t scm_holder;
 static int scm_ready;
-static struct { int used, key, hslot; uint32_t grp; } scm_q[SCM_QMAX];   /* grp: the sendmsg it came with */
+static struct { int used, key, hslot; uint32_t grp; uint64_t pos, end; } scm_q[SCM_QMAX];   /* grp: the sendmsg it came with; pos, end: that message in the stream */
 static uint32_t scm_group;
 
 /* is `path` open by a program (or on its way to one in a message)? A shared memory file (a memfd) that nobody has open or mapped is gone: linux64.c collects it */
@@ -471,7 +473,90 @@ int lx_path_in_use(const char *path)
     return 0;
 }
 
-int scm_send_fds(int sock_fd, const int *fds, int n)
+static void scm_pos(int key, uint64_t *written, uint64_t *read)
+{
+    if (key >= SCM_KEY_SOCK) { lsock_unix_pos(key - SCM_KEY_SOCK, written, read); return; }
+    proc_pipe_t *pp = proc_pipe(key);
+    *written = pp ? pp->total : 0;
+    *read = pp ? pp->total - pp->count : 0;
+}
+
+static void scm_free(int q)
+{
+    int hs = scm_q[q].hslot;
+    scm_q[q].used = 0;                                       /* (first: closing may come back here) */
+    if (PROC_FD_IS_CONSOLE(scm_holder.fd[hs])) scm_holder.fd[hs] = -1;
+    else proc_fd_close(&scm_holder, hs);
+}
+
+void scm_drop(int key)
+{
+    if (scm_ready) for (int i = 0; i < SCM_QMAX; i++) if (scm_q[i].used && scm_q[i].key == key) scm_free(i);
+}
+
+uint32_t scm_room(int key, uint64_t pos)
+{
+    uint64_t end = ~0ull;
+    if (scm_ready) for (int i = 0; i < SCM_QMAX; i++) if (scm_q[i].used && scm_q[i].key == key && scm_q[i].end > pos && scm_q[i].end < end) end = scm_q[i].end;
+    return end - pos > 0x7FFFFFFFull ? 0x7FFFFFFFu : (uint32_t)(end - pos);
+}
+
+/* the stream a socket's own end reads (-1: not such a socket) */
+static int scm_key_in(int sock_fd)
+{
+    proc_t *p = proc_current();
+    int v = spair_of_fwd(p, sock_fd), us = v ? -1 : sock_of_fwd(p, sock_fd);
+    return v ? PROC_FD_SPAIR_R(v) : us >= 0 && lsock_is_unix(us) ? SCM_KEY_SOCK + us : -1;
+}
+
+uint64_t scm_read_pos(int sock_fd)
+{
+    uint64_t w = 0, r = 0;
+    int key = scm_key_in(sock_fd);
+    if (key >= 0) scm_pos(key, &w, &r);
+    return r;
+}
+
+int scm_begin(int sock_fd, uint32_t flags, uint32_t *room)
+{
+    proc_t *p = proc_current();
+    uint64_t until = debugmon_uptime_ms64() + 3000;
+    for (;;) {
+        int v = spair_of_fwd(p, sock_fd), us = v ? -1 : sock_of_fwd(p, sock_fd);
+        if (!v && (us < 0 || !lsock_is_unix(us))) return -EBADF;
+        task_preempt_disable();
+        proc_pipe_t *pp = v ? proc_pipe(PROC_FD_SPAIR_W(v)) : 0;
+        *room = v ? (!pp || !pp->read_refs ? 1 : PROC_PIPE_CAPACITY - pp->count) : lsock_unix_room(us);       /* (with nobody at the other end, writing says so) */
+        int left = 0;                                        /* room for the descriptors: when many are on their way, their readers come first */
+        if (scm_ready) for (int i = 0; i < SCM_QMAX; i++) left += !scm_q[i].used;
+        if (*room && (!scm_ready || left >= 64 || debugmon_uptime_ms64() > until)) return 0;
+        task_preempt_enable();
+        if ((flags & 0x40u) || (sock_fd >= 3 && (p->fd_open_flags[sock_fd - 3] & 0x800u))) return -EAGAIN;
+        if (linux_signal_waiting()) return -EINTR;
+        task_yield();
+    }
+}
+
+int scm_passed(int sock_fd, uint64_t since)
+{
+    int key = scm_key_in(sock_fd);
+    uint64_t w, now;
+    if (key < 0 || !scm_ready) return 0;
+    scm_pos(key, &w, &now);
+    for (int i = 0; i < SCM_QMAX; i++) if (scm_q[i].used && scm_q[i].key == key && scm_q[i].pos >= since && scm_q[i].end <= now) return 1;
+    return 0;
+}
+
+void scm_sent(int group, uint32_t bytes)
+{
+    for (int i = 0; i < SCM_QMAX; i++) {
+        if (!scm_q[i].used || scm_q[i].grp != (uint32_t)group) continue;
+        if (!bytes) scm_free(i);
+        else scm_q[i].end = scm_q[i].pos + bytes;
+    }
+}
+
+int scm_send_fds(int sock_fd, const int *fds, int n, uint32_t bytes)
 {
     proc_t *p = proc_current();
     int v = spair_of_fwd(p, sock_fd);
@@ -480,16 +565,18 @@ int scm_send_fds(int sock_fd, const int *fds, int n)
     else {
         int us = sock_of_fwd(p, sock_fd);
         if (us < 0 || !lsock_is_unix(us) || lsock_unix_peer(us) < 0) return -EBADF;
-        key = 1000 + lsock_unix_peer(us);                   /* the other end's socket */
+        key = SCM_KEY_SOCK + lsock_unix_peer(us);           /* the other end's socket */
     }
     uint32_t grp = ++scm_group;
+    uint64_t pos, rd;
+    scm_pos(key, &pos, &rd);
     if (!scm_ready) { for (int i = 0; i < PROC_MAX_FDS; i++) scm_holder.fd[i] = -1; scm_ready = 1; }
     for (int k = 0; k < n; k++) {
         int fd = fds[k];
         int q = -1, hs = -1;
         for (int i = 0; i < SCM_QMAX; i++) if (!scm_q[i].used) { q = i; break; }
         for (int i = 0; i < PROC_MAX_FDS; i++) if (scm_holder.fd[i] == -1) { hs = i; break; }
-        if (q < 0 || hs < 0) return -ENFILE;
+        if (q < 0 || hs < 0) { scm_sent((int)grp, 0); return -ENFILE; }
         int ss = fd - 3;                                    /* the slot that holds it */
         if (fd >= 0 && fd <= 2) {                           /* 0, 1, 2: what dup2 put there, or else the console (Wine sends its standard handles) */
             if (p->std_fd[fd] > 2) ss = p->std_fd[fd] - 3;
@@ -499,51 +586,41 @@ int scm_send_fds(int sock_fd, const int *fds, int n)
                 scm_holder.fd_open_flags[hs] = 2u;
                 scm_holder.fdpath[hs][0] = 0;
                 scm_holder.fd_dir_offset[hs] = 0;
-                scm_q[q].used = 1; scm_q[q].key = key; scm_q[q].hslot = hs; scm_q[q].grp = grp;
+                scm_q[q].used = 1; scm_q[q].key = key; scm_q[q].hslot = hs; scm_q[q].grp = grp; scm_q[q].pos = pos; scm_q[q].end = pos + (bytes ? bytes : 1);
                 continue;
             }
         }
-        if (ss < 0 || ss >= PROC_MAX_FDS || p->fd[ss] == -1) return -EBADF;
+        if (ss < 0 || ss >= PROC_MAX_FDS || p->fd[ss] == -1) { scm_sent((int)grp, 0); return -EBADF; }
         int r = syscall_fd_inherit(p, ss, &scm_holder, hs);
-        if (r < 0) return r;
-        scm_q[q].used = 1; scm_q[q].key = key; scm_q[q].hslot = hs; scm_q[q].grp = grp;
+        if (r < 0) { scm_sent((int)grp, 0); return r; }
+        scm_q[q].used = 1; scm_q[q].key = key; scm_q[q].hslot = hs; scm_q[q].grp = grp; scm_q[q].pos = pos; scm_q[q].end = pos + (bytes ? bytes : 1);
     }
-    return 0;
+    return (int)grp;
 }
 
-/* the descriptors that came with the data just read from this socketpair end: how many (at most max) */
-int scm_recv_fds(int sock_fd, int *out, int max)
+/* The descriptors of the messages read since the stream was at `since`: how many (at most max; *lost when there were more). Those of messages a plain
+ * read() passed over before are closed. */
+int scm_recv_fds(int sock_fd, uint64_t since, int *out, int max, int cloexec, int *lost)
 {
     proc_t *p = proc_current();
-    int v = spair_of_fwd(p, sock_fd);
-    int us = v ? -1 : sock_of_fwd(p, sock_fd);
-    if ((!v && (us < 0 || !lsock_is_unix(us))) || !scm_ready) return 0;
-    int key = v ? PROC_FD_SPAIR_R(v) : 1000 + us, got = 0;
-    /* every message's descriptors that are queued, oldest first and none split, as long as they fit: a program may read the
-     * data of two messages in one go (tOS does not stop at the edge of a message, as Linux does where descriptors travel),
-     * and wants the descriptors of both with it. */
-    uint32_t last = 0;
+    int key = scm_key_in(sock_fd), got = 0;
+    if (key < 0 || !scm_ready) return 0;
+    uint64_t written, now;
+    scm_pos(key, &written, &now);
     for (;;) {
-        uint32_t grp = 0;                                    /* the oldest message not taken yet */
-        int count = 0;
-        for (int i = 0; i < SCM_QMAX; i++)
-            if (scm_q[i].used && scm_q[i].key == key && scm_q[i].grp > last && (!grp || scm_q[i].grp < grp)) grp = scm_q[i].grp;
-        if (!grp) break;
-        for (int i = 0; i < SCM_QMAX; i++) if (scm_q[i].used && scm_q[i].key == key && scm_q[i].grp == grp) count++;
-        if (got + count > max) break;
-        for (int i = 0; i < SCM_QMAX; i++) {
-            if (!scm_q[i].used || scm_q[i].key != key || scm_q[i].grp != grp) continue;
-            int ds = -1;
-            for (int k = 0; k < PROC_MAX_FDS; k++) if (p->fd[k] == -1) { ds = k; break; }
-            if (ds < 0) return got;
-            if (syscall_fd_inherit(&scm_holder, scm_q[i].hslot, p, ds) < 0) return got;
-            proc_fd_close(&scm_holder, scm_q[i].hslot);
-            scm_q[i].used = 0;
-            out[got++] = ds + 3;
+        int i = -1;                                          /* the oldest */
+        for (int k = 0; k < SCM_QMAX; k++)
+            if (scm_q[k].used && scm_q[k].key == key && scm_q[k].pos < now && (i < 0 || scm_q[k].grp < scm_q[i].grp)) i = k;
+        if (i < 0) return got;
+        int ds = -1;
+        if (scm_q[i].pos >= since) {
+            for (int k = 0; k < PROC_MAX_FDS && got < max; k++) if (p->fd[k] == -1) { ds = k; break; }
+            if (ds >= 0 && syscall_fd_inherit(&scm_holder, scm_q[i].hslot, p, ds) < 0) ds = -1;
+            if (ds < 0) *lost = 1;
         }
-        last = grp;
+        scm_free(i);
+        if (ds >= 0) { p->fd_flags[ds] = cloexec ? 1u : 0; out[got++] = ds + 3; }
     }
-    return got;
 }
 
 /* Descriptors 0..2 are the console until dup2/dup3 puts something else there (a child's pipes):
@@ -625,14 +702,17 @@ static uint32_t linux_pipe_read(proc_t *p, int fd, uint64_t user_buf, uint32_t c
     if (!user_wr_ok(user_buf, count)) return (uint32_t)-EFAULT;
     proc_pipe_t *pipe = proc_pipe(pi);
     if (!pipe->count) return pipe->write_refs ? (uint32_t)-EAGAIN : 0;
-    uint32_t n = count < pipe->count ? count : pipe->count;
     uint8_t *dst = (uint8_t *)(uintptr_t)user_buf;
-    for (uint32_t i = 0; i < n; i++) {
-        dst[i] = pipe->data[pipe->head];
-        pipe->head = (pipe->head + 1u) % PROC_PIPE_CAPACITY;
-    }
+    task_preempt_disable();
+    uint32_t n = count < pipe->count ? count : pipe->count, room = scm_room(pi, pipe->total - pipe->count);
+    if (n > room) n = room;
+    uint32_t first = n < PROC_PIPE_CAPACITY - pipe->head ? n : PROC_PIPE_CAPACITY - pipe->head;
+    memcpy(dst, pipe->data + pipe->head, first);
+    memcpy(dst + first, pipe->data, n - first);
+    pipe->head = (pipe->head + n) % PROC_PIPE_CAPACITY;
     pipe->count -= n;
-    return n;
+    task_preempt_enable();
+    return n ? n : (uint32_t)-EAGAIN;                        /* (another reader was first) */
 }
 
 static uint32_t linux_pipe_write(proc_t *p, int fd, uint64_t user_buf, uint32_t count)
@@ -643,16 +723,17 @@ static uint32_t linux_pipe_write(proc_t *p, int fd, uint64_t user_buf, uint32_t 
     if (!user_range_ok(user_buf, count)) return (uint32_t)-EFAULT;
     proc_pipe_t *pipe = proc_pipe(pi);
     if (!pipe->read_refs) return (uint32_t)-EPIPE;
-    uint32_t available = PROC_PIPE_CAPACITY - pipe->count;
-    if (!available) return (uint32_t)-EAGAIN;
-    uint32_t n = count < available ? count : available;
     const uint8_t *src = (const uint8_t *)(uintptr_t)user_buf;
-    for (uint32_t i = 0; i < n; i++) {
-        pipe->data[pipe->tail] = src[i];
-        pipe->tail = (pipe->tail + 1u) % PROC_PIPE_CAPACITY;
-    }
+    task_preempt_disable();
+    uint32_t available = PROC_PIPE_CAPACITY - pipe->count;
+    uint32_t n = count < available ? count : available, first = n < PROC_PIPE_CAPACITY - pipe->tail ? n : PROC_PIPE_CAPACITY - pipe->tail;
+    memcpy(pipe->data + pipe->tail, src, first);
+    memcpy(pipe->data, src + first, n - first);
+    pipe->tail = (pipe->tail + n) % PROC_PIPE_CAPACITY;
     pipe->count += n;
-    return n;
+    pipe->total += n;
+    task_preempt_enable();
+    return n ? n : (uint32_t)-EAGAIN;
 }
 
 static uint32_t linux_pipe_create(uint64_t user_fds, uint32_t flags)
@@ -970,6 +1051,7 @@ static uint32_t linux_sockcall(int call, const uint64_t *v)
                 vfs_entry_t ue;
                 if (vfs_stat(up, &ue) == 0) return (uint32_t)-98;               /* EADDRINUSE */
                 if (fsbridge_create(up) != 0) return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-ENOENT;
+                ramfs_mark_socket(up);
             }
             return (uint32_t)lsock_unix_bind(s, up);
         }
@@ -1674,7 +1756,7 @@ static uint32_t syscall_mmap2(uint32_t hint, uint32_t len, uint32_t prot,
     if (prot != 0) {
         uint32_t pte_flags = PTE_USER | ((prot & LINUX_PROT_WRITE) ? PTE_WRITABLE : 0);
         for (uint32_t page = start; page < end; page += PAGE_SIZE) {
-            uint32_t phys = alloc_physical_page();
+            uint64_t phys = alloc_user_page();
             if (!phys) {
                 proc_mmap_unmap_pages(p, start, page);
                 proc_vm_region_remove(p, start, end);
@@ -1723,9 +1805,9 @@ static uint32_t syscall_mprotect(uint32_t addr, uint32_t len, uint32_t prot)
     uint32_t pte_flags = prot ? PTE_USER : 0;
     if (prot & LINUX_PROT_WRITE) pte_flags |= PTE_WRITABLE;
     for (uint32_t page = addr; page < end; page += PAGE_SIZE) {
-        uint32_t phys = paging_virt_to_phys(p->pgdir, page);
+        uint64_t phys = paging_virt_to_phys(p->pgdir, page);
         if (!phys && prot) {
-            phys = alloc_physical_page();
+            phys = alloc_user_page();
             if (!phys) return (uint32_t)-ENOMEM;
             memset(P2V(phys), 0, PAGE_SIZE);
             if (paging_map_in(p->pgdir, page, phys, pte_flags) != 0) {
@@ -1752,7 +1834,7 @@ static uint32_t linux_sys_brk(uint64_t requested)
     if (new_page > old_page) {
         uint32_t page = old_page;
         for (; page < new_page; page += PAGE_SIZE) {
-            uint32_t phys = alloc_physical_page();
+            uint64_t phys = alloc_user_page();
             if (!phys) break;
             memset(P2V(phys), 0, PAGE_SIZE);
             if (paging_map_in(p->pgdir, page, phys, PTE_USER | PTE_WRITABLE) != 0) {
@@ -3955,7 +4037,7 @@ uint32_t syscall_handler(uint32_t syscall, uint32_t a, uint32_t b, uint32_t c,
             if (addr > PROC_BRK_LIMIT) return -1;
             uint32_t old = p->brk;
             for (uint32_t pg = (old + 0xFFF) & ~0xFFFu; pg < ((addr + 0xFFF) & ~0xFFFu); pg += 0x1000) {
-                uint32_t phys = alloc_physical_page();
+                uint64_t phys = alloc_user_page();
                 if (!phys) return -1;
                 if (paging_map_in(p->pgdir, pg, phys, PTE_USER | PTE_WRITABLE) != 0) { free_physical_page(phys); return -1; }
             }

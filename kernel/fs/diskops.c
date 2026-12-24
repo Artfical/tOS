@@ -65,13 +65,13 @@ int diskops_mount(const char *name, const char *mount_point, const char *fstype,
     blockdev_cache_invalidate(bd); /* tfsk writes bypass blockdev, so drop anything cached before mounting */
 
     if (strcmp(fstype, "tfsk") == 0) {
-        if (bd->type != BLOCKDEV_ATA) { seterr(err, err_len, "tfsk is currently only supported on ATA devices"); return -1; }
+        if (!blockdev_ata(bd)) { seterr(err, err_len, "tfsk works on IDE, SATA and NVMe disks only"); return -1; }
         static tfsk_t fs_instances[VFS_MAX_MOUNTS];
         static int fs_next = 0;
         if (fs_next >= VFS_MAX_MOUNTS) { seterr(err, err_len, "too many mounted filesystems"); return -1; }
         tfsk_t *fs = &fs_instances[fs_next];
         memset(fs, 0, sizeof(*fs));
-        if (tfsk_mount(fs, (ata_device_t *)bd->driver_data) != 0) { seterr(err, err_len, "tfsk probe failed (not formatted?)"); return -1; }
+        if (tfsk_mount(fs, blockdev_ata(bd)) != 0) { seterr(err, err_len, "tfsk probe failed (not formatted?)"); return -1; }
         fs_next++;
         tfsk_mount_vfs(fs, mount_point);
         bd->fs_ctx = fs;
@@ -219,7 +219,7 @@ const char *diskops_detect(const char *name)
 
     /* this device only, and without writing: tfsk_probe_and_mount() tries every ATA disk and
      * mounting writes the superblock, which on the running startup disk is no probe at all */
-    if (bd->type == BLOCKDEV_ATA && tfsk_probe((ata_device_t *)bd->driver_data) == 0) return "tfsk";
+    if (blockdev_ata(bd) && tfsk_probe(blockdev_ata(bd)) == 0) return "tfsk";
 
     memset(&det_f32, 0, sizeof(det_f32));
     if (fat32_probe_and_mount(&det_f32, bd) == 0) return "fat32";
@@ -310,8 +310,8 @@ int diskops_format(const char *name, const char *fstype, char *err, int err_len)
     blockdev_cache_invalidate(bd);
 
     if (strcmp(fstype, "tfsk") == 0) {
-        if (bd->type != BLOCKDEV_ATA) { seterr(err, err_len, "tfsk is currently only supported on ATA devices"); return -1; }
-        if (tfsk_format((ata_device_t *)bd->driver_data, bd->total_sectors / 8, "tOS") != 0) { seterr(err, err_len, "format failed"); return -1; }
+        if (!blockdev_ata(bd)) { seterr(err, err_len, "tfsk works on IDE, SATA and NVMe disks only"); return -1; }
+        if (tfsk_format(blockdev_ata(bd), bd->total_sectors / 8, "tOS") != 0) { seterr(err, err_len, "format failed"); return -1; }
     } else if (strcmp(fstype, "fat16") == 0) {
         if (fat16_format(bd, "tOS") != 0) { seterr(err, err_len, "format failed"); return -1; }
     } else if (strcmp(fstype, "fat32") == 0) {

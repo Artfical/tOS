@@ -65,7 +65,7 @@ Replace `/dev/sdX` with your stick. Check the name with `lsblk` first: writing t
 | Display | A VBE framebuffer such as QEMU's `-vga std`, VirtualBox and VMware: 1280x720 by default, 1024x768 to 1920x1080 in Settings. Without one, tOS falls back to a text-mode desktop |
 | Input | PS/2 keyboard and mouse (virtual machines provide them) |
 | Network | virtio-net, Intel E1000, Realtek RTL8139, AMD PCnet or NE2000 |
-| Disk | Not needed to try tOS. An IDE, AHCI, NVMe or USB disk is needed to install it |
+| Disk | Not needed to try tOS. An IDE, SATA or NVMe disk is needed to install it (before 0.9.183: IDE only) |
 
 ## What you see first
 

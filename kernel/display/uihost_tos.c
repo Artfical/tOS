@@ -357,8 +357,8 @@ int uihost_disks(uihost_disk_t *out, int max)
         d->removable = bd->type == BLOCKDEV_USB_MSD;
         const char *conn = bd->type == BLOCKDEV_USB_MSD ? "USB" : bd->type == BLOCKDEV_NVME ? "PCI-Express" : bd->type == BLOCKDEV_AHCI ? "SATA" : "ATA";
         strcpy(d->connection, conn);
-        if (bd->type == BLOCKDEV_ATA && bd->driver_data) {
-            const char *m = ((ata_device_t *)bd->driver_data)->model;
+        if (blockdev_ata(bd)) {
+            const char *m = blockdev_ata(bd)->model;
             int l = 0;
             while (m[l] && l < 39) { d->model[l] = m[l]; l++; }
             while (l > 0 && d->model[l - 1] == ' ') l--;
@@ -481,7 +481,7 @@ static void inst_progress(int pct, const char *what)
 static void inst_entry(void)
 {
     blockdev_t *bd = blockdev_find(inst_dev);
-    ata_device_t *disk = bd && bd->type == BLOCKDEV_ATA ? (ata_device_t *)bd->driver_data : 0;
+    ata_device_t *disk = blockdev_ata(bd);
     auth_saved_t saved;
     auth_become(0, 0, &saved);
     inst_rc = -1;

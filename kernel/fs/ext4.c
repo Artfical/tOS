@@ -1697,6 +1697,16 @@ static int ext4_write_data(ext4_t *fs, uint32_t ino, ext4_inode_t *inode, uint32
         uint32_t chunk = fs->block_size - in_blk;
         if (chunk > size - done) chunk = size - done;
 
+        /* Whole blocks of data go straight to their place, as many at once as lie together, before the journal has the inode and the maps that point to
+         * them (as ext4's data=ordered). Through the journal every block was written twice. A block the transaction already holds stays with it. */
+        if (chunk == fs->block_size && (!fs->in_txn || ext4_txn_find(fs, blk) < 0)) {
+            uint32_t run = 1;
+            while (run < 16 && size - done >= (run + 1) * fs->block_size && ext4_bmap(fs, ino, inode, bi + run, 1) == blk + run &&
+                   (!fs->in_txn || ext4_txn_find(fs, blk + run) < 0)) run++;
+            if (blockdev_write_bytes(fs->bd, (uint64_t)blk * fs->block_size, run * fs->block_size, (const uint8_t *)buf + done) != 0) break;
+            done += run * fs->block_size;
+            continue;
+        }
         if (chunk < fs->block_size) {
             if (ext4_cached_read_block(fs, blk, blk_buf) != 0) break;
         }

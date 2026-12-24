@@ -1,4 +1,5 @@
 #include "ata.h"
+#include "blockdev.h"
 #include "io.h"
 #include "string.h"
 #include "terminal.h"
@@ -254,8 +255,23 @@ static void ata_unlock(void)
     task_preempt_enable();
 }
 
+/* tFS and the installer work with ATA disks: this lets them use a SATA or NVMe one the same way */
+ata_device_t *ata_add_via(struct blockdev *bd, uint64_t sectors, const char *model)
+{
+    if (ata_device_count >= ATA_MAX_DEVICES) return 0;
+    ata_device_t *dev = &ata_devices[ata_device_count++];
+    memset(dev, 0, sizeof(*dev));
+    dev->via = bd;
+    dev->present = 1;
+    dev->lba48 = 1;
+    dev->sectors_48 = sectors;
+    strncpy(dev->model, model, sizeof(dev->model) - 1);
+    return dev;
+}
+
 int ata_read_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, void *buf)
 {
+    if (dev && dev->via) return blockdev_read(dev->via, lba, count, buf);
     ata_lock();
     int rc = read_sectors(dev, lba, count, buf);
     ata_unlock();
@@ -264,6 +280,7 @@ int ata_read_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, void *buf)
 
 int ata_write_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, const void *buf)
 {
+    if (dev && dev->via) return blockdev_write(dev->via, lba, count, buf);
     ata_lock();
     int rc = write_sectors(dev, lba, count, buf);
     ata_unlock();
@@ -272,6 +289,7 @@ int ata_write_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, const voi
 
 int ata_flush(ata_device_t *dev)
 {
+    if (dev && dev->via) return blockdev_flush(dev->via);
     ata_lock();
     int rc = flush_cache(dev);
     ata_unlock();

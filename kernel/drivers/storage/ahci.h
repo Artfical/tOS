@@ -59,9 +59,11 @@ typedef struct {
     ahci_cmd_tbl_t *cmd_tbl[AHCI_MAX_PORTS];
     uint8_t *fis_base[AHCI_MAX_PORTS];
     uint64_t sectors[AHCI_MAX_PORTS];
+    char model[AHCI_MAX_PORTS][41];
 } ahci_hba_t;
 
 int ahci_init(ahci_hba_t *hba);
+int ahci_flush(ahci_hba_t *hba, int port);
 int ahci_read(ahci_hba_t *hba, int port, uint64_t lba, int count, void *buf);
 int ahci_write(ahci_hba_t *hba, int port, uint64_t lba, int count, const void *buf);
 #endif
