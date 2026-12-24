@@ -820,7 +820,8 @@ int proc_fork(void *regs_ptr, int share_vm, uint64_t child_stack)
     }
     c->pgdir = dir;
     for (int i = 0; i < PROC_MAX_FDS; i++)
-        if (c->fd[i] != -1 && syscall_fd_inherit(parent, i, c, i) != 0) {
+        if (c->fd[i] == PROC_FD_CLAIMED) c->fd[i] = -1;                 /* another thread is opening it: not the child's */
+        else if (c->fd[i] != -1 && syscall_fd_inherit(parent, i, c, i) != 0) {
             c->fd[i] = -1;
             c->fd_flags[i] = 0;
         }

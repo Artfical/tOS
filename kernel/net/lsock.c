@@ -133,7 +133,7 @@ static int udp_port(lsock_t *k)
     return -E_NOBUFS;
 }
 
-int lsock_create(int domain, int type, int protocol)
+static int lsock_create_now(int domain, int type, int protocol)
 {
     int kind = type & 0xF;
     if (domain == 1) {                                          /* AF_UNIX: streams (and seqpackets, as streams) */
@@ -174,6 +174,13 @@ int lsock_create(int domain, int type, int protocol)
         return i;
     }
     return -E_MFILE;
+}
+int lsock_create(int domain, int type, int protocol)
+{
+    task_preempt_disable();                                      /* (two programs at once would get the same socket, or one connection would be lost) */
+    int r = lsock_create_now(domain, type, protocol);
+    task_preempt_enable();
+    return r;
 }
 
 void lsock_ref(int s)
@@ -248,7 +255,7 @@ int lsock_listen(int s, int backlog)
 }
 
 /* a waiting connection becomes a socket of its own */
-int lsock_accept(int s, uint8_t *addr, uint32_t *len)
+static int lsock_accept_now(int s, uint8_t *addr, uint32_t *len)
 {
     lsock_t *k = get(s);
     if (!k || !k->listening) return -E_INVAL;
@@ -278,6 +285,13 @@ int lsock_accept(int s, uint8_t *addr, uint32_t *len)
     }
     tcp_release(t);
     return -E_MFILE;
+}
+int lsock_accept(int s, uint8_t *addr, uint32_t *len)
+{
+    task_preempt_disable();                                      /* (two programs at once would get the same socket, or one connection would be lost) */
+    int r = lsock_accept_now(s, addr, len);
+    task_preempt_enable();
+    return r;
 }
 
 int lsock_connect_start(int s, const uint8_t *addr, uint32_t len)
@@ -627,7 +641,7 @@ int lsock_unix_path_bound(const char *abs_path)
     return 0;
 }
 
-int lsock_unix_connect(int s, const char *abs_path)
+static int lsock_unix_connect_now(int s, const char *abs_path)
 {
     lsock_t *k = get(s);
     if (!k || !k->un) return -E_INVAL;
@@ -651,4 +665,11 @@ int lsock_unix_connect(int s, const char *abs_path)
     k->un_peer = c; k->un_was_conn = 1;
     l->un_bl[l->un_bl_n++] = c;
     return 0;
+}
+int lsock_unix_connect(int s, const char *abs_path)
+{
+    task_preempt_disable();                                      /* (two programs at once would get the same socket, or one connection would be lost) */
+    int r = lsock_unix_connect_now(s, abs_path);
+    task_preempt_enable();
+    return r;
 }

@@ -455,6 +455,29 @@ static uint32_t bsd_flock(int fd, int op)
  * gets them. (Handed out by order alone, two short messages in a row gave both their descriptors with the first: Wine's server found none with the
  * second and let its client go.) */
 static int sock_of_fwd(proc_t *p, int fd);
+
+/* A free place in the program's table, taken in the same step (PROC_FD_CLAIMED until its descriptor is there): two threads that open something at the
+ * same moment would find the same one. fd_give_back when it comes to nothing. */
+static int fd_claim(proc_t *p, int from)
+{
+    int slot = -1;
+    task_preempt_disable();
+    for (int i = from; i < PROC_MAX_FDS && slot < 0; i++) if (p->fd[i] == -1) { p->fd[i] = PROC_FD_CLAIMED; slot = i; }
+    task_preempt_enable();
+    return slot;
+}
+
+/* one from the end of the table, above `over` */
+static int fd_claim_top(proc_t *p, int over)
+{
+    int slot = -1;
+    task_preempt_disable();
+    for (int i = PROC_MAX_FDS - 1; i > over && slot < 0; i--) if (p->fd[i] == -1) { p->fd[i] = PROC_FD_CLAIMED; slot = i; }
+    task_preempt_enable();
+    return slot;
+}
+
+static void fd_give_back(proc_t *p, int slot) { if (slot >= 0 && p->fd[slot] == PROC_FD_CLAIMED) p->fd[slot] = -1; }
 void lx_shseg_drop(const char *path);                 /* linux64.c: what a file shared through MAP_SHARED */
 void lx_shseg_rename(const char *from, const char *to);
 #define SCM_QMAX 512                                   /* descriptors in flight (a message may carry up to 64: Firefox sends a dozen at once) */
@@ -622,8 +645,8 @@ int scm_recv_fds(int sock_fd, uint64_t since, int *out, int max, int cloexec, in
         if (i < 0) return got;
         int ds = -1;
         if (scm_q[i].pos >= since) {
-            for (int k = 0; k < PROC_MAX_FDS && got < max; k++) if (p->fd[k] == -1) { ds = k; break; }
-            if (ds >= 0 && syscall_fd_inherit(&scm_holder, scm_q[i].hslot, p, ds) < 0) ds = -1;
+            if (got < max) ds = fd_claim(p, 0);
+            if (ds >= 0 && syscall_fd_inherit(&scm_holder, scm_q[i].hslot, p, ds) < 0) { fd_give_back(p, ds); ds = -1; }
             if (ds < 0) *lost = 1;
         }
         scm_free(i);
@@ -723,6 +746,8 @@ static uint32_t linux_pipe_read(proc_t *p, int fd, uint64_t user_buf, uint32_t c
     return n ? n : (uint32_t)-EAGAIN;                        /* (another reader was first) */
 }
 
+#define PIPE_BUF 4096u
+
 static uint32_t linux_pipe_write(proc_t *p, int fd, uint64_t user_buf, uint32_t count)
 {
     int pi = pipe_write_end(p, fd);
@@ -734,6 +759,7 @@ static uint32_t linux_pipe_write(proc_t *p, int fd, uint64_t user_buf, uint32_t 
     const uint8_t *src = (const uint8_t *)(uintptr_t)user_buf;
     task_preempt_disable();
     uint32_t available = PROC_PIPE_CAPACITY - pipe->count;
+    if (count <= PIPE_BUF && available < count) available = 0;                /* a short write goes whole or waits */
     uint32_t n = count < available ? count : available, first = n < PROC_PIPE_CAPACITY - pipe->tail ? n : PROC_PIPE_CAPACITY - pipe->tail;
     memcpy(pipe->data + pipe->tail, src, first);
     memcpy(pipe->data, src + first, n - first);
@@ -747,18 +773,15 @@ static uint32_t linux_pipe_write(proc_t *p, int fd, uint64_t user_buf, uint32_t 
 static uint32_t linux_pipe_create(uint64_t user_fds, uint32_t flags)
 {
     proc_t *p = proc_current();
-    int slots[2] = { -1, -1 };
+    int slots[2];
     int pipe_index = -1;
     if (!p || !user_wr_ok(user_fds, 2 * sizeof(uint32_t))) return (uint32_t)-EFAULT;
     if (flags & ~(0x800u | LINUX_O_CLOEXEC)) return (uint32_t)-EINVAL;
-    for (int i = 0; i < PROC_MAX_FDS && slots[1] < 0; i++) {
-        if (p->fd[i] != -1) continue;
-        if (slots[0] < 0) slots[0] = i;
-        else slots[1] = i;
-    }
-    if (slots[1] < 0) return (uint32_t)-EMFILE;
+    slots[0] = fd_claim(p, 0);
+    slots[1] = slots[0] < 0 ? -1 : fd_claim(p, 0);
+    if (slots[1] < 0) { fd_give_back(p, slots[0]); return (uint32_t)-EMFILE; }
     pipe_index = proc_pipe_alloc();
-    if (pipe_index < 0) return (uint32_t)-ENFILE;
+    if (pipe_index < 0) { fd_give_back(p, slots[0]); fd_give_back(p, slots[1]); return (uint32_t)-ENFILE; }
     p->fd[slots[0]] = PROC_FD_PIPE_READ_BASE - pipe_index;
     p->fd[slots[1]] = PROC_FD_PIPE_WRITE_BASE - pipe_index;
     p->fd_flags[slots[0]] = p->fd_flags[slots[1]] =
@@ -782,15 +805,13 @@ static uint32_t linux_socketpair(int domain, uint32_t type, uint64_t user_fds)
     if (!p || !user_wr_ok(user_fds, 8)) return (uint32_t)-EFAULT;
     if (domain != 1) return (uint32_t)-97;                       /* EAFNOSUPPORT */
     if ((type & 0xF) != 1 && (type & 0xF) != 5) return (uint32_t)-94;   /* stream, seqpacket */
-    int slots[2] = { -1, -1 };
-    for (int i = 0; i < PROC_MAX_FDS && slots[1] < 0; i++) {
-        if (p->fd[i] != -1) continue;
-        if (slots[0] < 0) slots[0] = i; else slots[1] = i;
-    }
-    if (slots[1] < 0) return (uint32_t)-EMFILE;
+    int slots[2];
+    slots[0] = fd_claim(p, 0);
+    slots[1] = slots[0] < 0 ? -1 : fd_claim(p, 0);
+    if (slots[1] < 0) { fd_give_back(p, slots[0]); return (uint32_t)-EMFILE; }
     int a, b;                                                    /* two connected AF_UNIX sockets: real ones, so every socket call works */
     int pr = lsock_unix_pair(&a, &b);
-    if (pr < 0) return (uint32_t)-ENFILE;
+    if (pr < 0) { fd_give_back(p, slots[0]); fd_give_back(p, slots[1]); return (uint32_t)-ENFILE; }
     p->fd[slots[0]] = PROC_FD_SOCK_BASE - a;
     p->fd[slots[1]] = PROC_FD_SOCK_BASE - b;
     for (int k = 0; k < 2; k++) {
@@ -977,11 +998,10 @@ static uint32_t linux_socket(int domain, int type, int protocol)
 {
     proc_t *p = proc_current();
     if (!p) return (uint32_t)-ESRCH;
-    int slot = -1;
-    for (int i = 0; i < PROC_MAX_FDS; i++) if (p->fd[i] == -1) { slot = i; break; }
+    int slot = fd_claim(p, 0);
     if (slot < 0) return (uint32_t)-EMFILE;
     int s = lsock_create(domain, type, protocol);
-    if (s < 0) return (uint32_t)s;
+    if (s < 0) { fd_give_back(p, slot); return (uint32_t)s; }
     p->fd[slot] = PROC_FD_SOCK_BASE - s;
     p->fd_flags[slot] = (type & LINUX_O_CLOEXEC) ? LINUX_FD_CLOEXEC : 0;
     p->fd_open_flags[slot] = 2u | (type & LINUX_SOCK_NONBLOCK);
@@ -1024,11 +1044,17 @@ static uint32_t sock_send_k(proc_t *p, int fd, int s, const uint8_t *buf, uint32
 {
     if (to && tolen && !user_range_ok(to, tolen)) return (uint32_t)-EFAULT;
     int nb = sock_nonblock(p, fd, flags);
+    uint32_t done = 0;                                           /* (all of it, unless the socket does not block) */
     for (;;) {
         lsock_pump();
-        int r = lsock_send(s, buf, len, to ? (const uint8_t *)(uintptr_t)to : 0, to ? tolen : 0);
-        if (r != -LINUX_E_AGAIN || nb) return (uint32_t)r;
-        task_yield();
+        int r = lsock_send(s, buf + done, len - done, to ? (const uint8_t *)(uintptr_t)to : 0, to ? tolen : 0);
+        if (nb || !lsock_is_unix(s)) { if (r != -LINUX_E_AGAIN || nb) return (uint32_t)r; }
+        else if (r >= 0) { done += (uint32_t)r; if (done >= len) return done; }
+        else if (r != -LINUX_E_AGAIN) return done ? done : (uint32_t)r;
+        if (r == -LINUX_E_AGAIN) {
+            if (done && linux_signal_waiting()) return done;
+            task_yield();
+        }
     }
 }
 
@@ -1103,7 +1129,7 @@ static uint32_t linux_sockcall(int call, const uint64_t *v)
         }
         if (ns < 0) return (uint32_t)ns;
         /* the descriptor number is chosen now: another thread may have opened files while this one waited */
-        for (int i = 0; i < PROC_MAX_FDS; i++) if (p->fd[i] == -1) { slot = i; break; }
+        slot = fd_claim(p, 0);
         if (slot < 0) { lsock_close(ns); return (uint32_t)-EMFILE; }
         uint32_t flags = call == 18 ? (uint32_t)v[3] : 0;
         p->fd[slot] = PROC_FD_SOCK_BASE - ns;
@@ -1234,13 +1260,16 @@ static uint32_t linux_eventfd(uint32_t initval, uint32_t flags)
     proc_t *p = proc_current();
     if (!p) return (uint32_t)-ESRCH;
     if (flags & ~(1u | 0x800u | LINUX_O_CLOEXEC)) return (uint32_t)-EINVAL;   /* SEMAPHORE, NONBLOCK, CLOEXEC */
-    int slot = -1, ei = -1;
-    for (int i = 0; i < PROC_MAX_FDS; i++) if (p->fd[i] == -1) { slot = i; break; }
-    for (int i = 0; i < PROC_MAX_EVENTFDS; i++) if (!p->eventfds[i].used) { ei = i; break; }
+    int slot = fd_claim(p, 0), ei = -1;
     if (slot < 0) return (uint32_t)-EMFILE;
-    if (ei < 0) return (uint32_t)-ENFILE;
-    memset(&p->eventfds[ei], 0, sizeof(p->eventfds[ei]));
-    p->eventfds[ei].used = 1;
+    task_preempt_disable();
+    for (int i = 0; i < PROC_MAX_EVENTFDS; i++) if (!p->eventfds[i].used) { ei = i; break; }
+    if (ei >= 0) {
+        memset(&p->eventfds[ei], 0, sizeof(p->eventfds[ei]));
+        p->eventfds[ei].used = 1;
+    }
+    task_preempt_enable();
+    if (ei < 0) { fd_give_back(p, slot); return (uint32_t)-ENFILE; }
     p->eventfds[ei].semaphore = flags & 1u;
     p->eventfds[ei].count = initval;
     p->fd[slot] = PROC_FD_EVENTFD_BASE - ei;
@@ -1363,7 +1392,7 @@ static uint32_t fd_ready(proc_t *p, int fd)
         proc_pipe_t *out = wi >= 0 ? proc_pipe(wi) : 0;
         uint32_t r = in->count ? LINUX_EPOLLIN : 0;
         if (!in->write_refs) r |= LINUX_EPOLLIN | LINUX_EPOLLRDHUP;
-        if (out && out->read_refs && out->count < PROC_PIPE_CAPACITY) r |= LINUX_EPOLLOUT;
+        if (out && out->read_refs && PROC_PIPE_CAPACITY - out->count >= PIPE_BUF) r |= LINUX_EPOLLOUT;
         if ((!out || !out->read_refs) && !in->write_refs) r |= LINUX_EPOLLHUP;
         return r;
     }
@@ -1375,7 +1404,7 @@ static uint32_t fd_ready(proc_t *p, int fd)
             return r;
         }
         if (!pipe->read_refs) return LINUX_EPOLLERR;
-        return pipe->count < PROC_PIPE_CAPACITY ? LINUX_EPOLLOUT : 0;
+        return PROC_PIPE_CAPACITY - pipe->count >= PIPE_BUF ? LINUX_EPOLLOUT : 0;
     }
     proc_eventfd_t *ev = eventfd_of(p, fd);
     if (ev) return (ev->count ? LINUX_EPOLLIN : 0) | LINUX_EPOLLOUT;
@@ -2048,7 +2077,7 @@ static uint32_t linux_getdents64(uint32_t fd, uint64_t user_buf, uint32_t count)
 int syscall_fd_inherit(proc_t *src, int ss, proc_t *dst, int ds)
 {
     int v = src->fd[ss];
-    if (v == -1) return -EBADF;
+    if (v == -1 || v == PROC_FD_CLAIMED) return -EBADF;
     if (v >= 0) {
         proc_vfd_ref(v);                              /* the same open file: dup and fork share its place, as on Linux */
     } else if (v <= PROC_FD_PIPE_READ_BASE && v > PROC_FD_PIPE_READ_BASE - PROC_MAX_PIPES) {
@@ -2081,12 +2110,10 @@ int syscall_fd_inherit(proc_t *src, int ss, proc_t *dst, int ds)
 /* the hidden descriptor behind 0, 1 or 2 goes to the top of the table: the number it has is one the program may want for itself (0, or -EMFILE) */
 static int std_move_up(proc_t *p, int fd)
 {
-    int slot = -1;
-    for (int i = PROC_MAX_FDS - 1; i > fd - 3; i--)
-        if (p->fd[i] == -1) { slot = i; break; }
+    int slot = fd_claim_top(p, fd - 3);
     if (slot < 0) return -EMFILE;
     int r = syscall_fd_inherit(p, fd - 3, p, slot);
-    if (r < 0) return r;
+    if (r < 0) { fd_give_back(p, slot); return r; }
     p->fd_flags[slot] = 0;
     for (int k = 0; k < 3; k++) if (p->std_fd[k] == fd) p->std_fd[k] = slot + 3;
     proc_fd_close(p, fd - 3);
@@ -2110,12 +2137,10 @@ static uint32_t linux_dup(int oldfd, int newfd, int cloexec)
             p->std_fd[newfd] = 0;
         } else {
             if (had == oldfd) return (uint32_t)newfd;
-            int slot = -1;
-            for (int i = PROC_MAX_FDS - 1; i >= 0; i--)
-                if (p->fd[i] == -1) { slot = i; break; }
+            int slot = fd_claim_top(p, -1);
             if (slot < 0) return (uint32_t)-EMFILE;
             int r = syscall_fd_inherit(p, oldfd - 3, p, slot);
-            if (r < 0) return (uint32_t)r;
+            if (r < 0) { fd_give_back(p, slot); return (uint32_t)r; }
             p->fd_flags[slot] = 0;
             p->std_fd[newfd] = slot + 3;
         }
@@ -2125,9 +2150,7 @@ static uint32_t linux_dup(int oldfd, int newfd, int cloexec)
     if (newfd == oldfd) return (uint32_t)newfd;
     int slot = newfd - 3;
     if (newfd < 0) {
-        slot = -1;
-        for (int i = 0; i < PROC_MAX_FDS; i++)
-            if (p->fd[i] == -1) { slot = i; break; }
+        slot = fd_claim(p, 0);
         if (slot < 0) return (uint32_t)-EMFILE;
     } else if (p->fd[slot] != -1) {
         if (is_std_target(p, newfd)) { if (std_move_up(p, newfd) != 0) return (uint32_t)-EBUSY; }
@@ -2142,7 +2165,7 @@ static uint32_t linux_dup(int oldfd, int newfd, int cloexec)
         return (uint32_t)(slot + 3);
     }
     int r = syscall_fd_inherit(p, oldfd - 3, p, slot);
-    if (r < 0) return (uint32_t)r;
+    if (r < 0) { fd_give_back(p, slot); return (uint32_t)r; }
     p->fd_flags[slot] = cloexec ? LINUX_FD_CLOEXEC : 0;
     return (uint32_t)(slot + 3);
 }
@@ -2153,9 +2176,7 @@ static uint32_t linux_reopen_proc_fd(proc_t *p, int source_fd, uint32_t flags)
     int src = source_fd - 3;
     int kind = p->fd[src];
     if (kind == -1) return (uint32_t)-EBADF;
-    int dst = -1;
-    for (int i = 0; i < PROC_MAX_FDS; i++)
-        if (p->fd[i] == -1) { dst = i; break; }
+    int dst = fd_claim(p, 0);
     if (dst < 0) return (uint32_t)-EMFILE;
 
     int is_write = 0;
@@ -2177,11 +2198,12 @@ static uint32_t linux_reopen_proc_fd(proc_t *p, int source_fd, uint32_t flags)
         if (flags & 0x200u) vflags |= VFS_TRUNC;
         if (flags & 0x400u) vflags |= VFS_APPEND;
         int new_vfd = vfs_open(p->fdpath[src], vflags);
-        if (new_vfd < 0) return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-ENOENT;
+        if (new_vfd < 0) { fd_give_back(p, dst); return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-ENOENT; }
         p->fd[dst] = new_vfd;
         strncpy(p->fdpath[dst], p->fdpath[src], VFS_NAME_LEN - 1);
         p->fdpath[dst][VFS_NAME_LEN - 1] = 0;
     } else {
+        fd_give_back(p, dst);
         return (uint32_t)-EBADF;
     }
     p->fd_flags[dst] = (flags & LINUX_O_CLOEXEC) ? LINUX_FD_CLOEXEC : 0;
@@ -2211,6 +2233,47 @@ static uint32_t linux_open_path(uint64_t path_ptr, uint32_t flags, uint32_t mode
 }
 
 static const char *open_kpath;          /* memfd_create opens a file of its own naming: the path is the kernel's, not the program's */
+
+/* the file or folder at path as the descriptor of the place `slot` */
+static uint32_t open_file_at(proc_t *p, int slot, const char *path, const char *absolute_path, uint32_t flags, uint32_t mode)
+{
+    vfs_entry_t path_stat;
+    int is_dir = vfs_stat(path, &path_stat) == 0 && path_stat.is_dir;
+    if (is_dir) {
+        if ((flags & 3u) != 0 || (flags & 0x200u) || (flags & 0x40u))
+            return (uint32_t)-EISDIR;
+        if (vfs_access(path, VFS_ACC_R) != 0) return (uint32_t)-EACCES;
+        p->fd[slot] = PROC_FD_DIRECTORY;
+        strncpy(p->fdpath[slot], absolute_path, VFS_NAME_LEN - 1);
+        p->fdpath[slot][VFS_NAME_LEN - 1] = 0;
+        p->fd_dir_offset[slot] = 0;
+    } else {
+        if (flags & 0x10000u) {                          /* O_DIRECTORY: there, but not a directory; or not there */
+            if (vfs_stat(path, &path_stat) == 0) return (uint32_t)-ENOTDIR;
+            return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-ENOENT;
+        }
+        int vflags = (flags & 3u) == 2 ? VFS_RDWR :
+                     (flags & 3u) == 1 ? VFS_WRONLY : VFS_RDONLY;
+        if (flags & 0x40u) vflags |= VFS_CREAT;
+        if (flags & 0x200u) vflags |= VFS_TRUNC;
+        if (flags & 0x400u) vflags |= VFS_APPEND;
+        int existed = vfs_stat(path, &path_stat) == 0;
+        int vfd = vfs_open(path, vflags);
+        if (vfd < 0)
+            return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-ENOENT;
+        /* a file this open made has the mode the program asked for, less its umask (git creates the
+         * executables of a checkout with 0777 and reads the bit back to see whether they changed) */
+        if (!existed && (flags & 0x40u) && (mode & 07777u) && vfs_chmod_supported(path))
+            vfs_chmod(path, (mode & ~(p->umask_set ? p->umask : 022u)) & 07777u);
+        p->fd[slot] = vfd;
+        if (vfs_fd_get_path(vfd, p->fdpath[slot], VFS_NAME_LEN) < 0)
+            strncpy(p->fdpath[slot], absolute_path, VFS_NAME_LEN - 1);
+        p->fdpath[slot][VFS_NAME_LEN - 1] = 0;
+    }
+    p->fd_flags[slot] = (flags & LINUX_O_CLOEXEC) ? LINUX_FD_CLOEXEC : 0;
+    p->fd_open_flags[slot] = flags & ~LINUX_O_CLOEXEC;
+    return (uint32_t)(slot + 3);
+}
 
 static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_t mode,
                                 int32_t dirfd)
@@ -2297,10 +2360,6 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
 
     /* pseudo-terminals: /dev/ptmx makes a new pair, /dev/pts/N is the slave of pair N */
     if (!strcmp(path, "/dev/ptmx") || !strncmp(path, "/dev/pts/", 9)) {
-        int dslot = -1;
-        for (int i = 0; i < PROC_MAX_FDS; i++)
-            if (p->fd[i] == -1) { dslot = i; break; }
-        if (dslot < 0) return (uint32_t)-EMFILE;
         int value;
         if (!strcmp(path, "/dev/ptmx")) {
             int n = pty_new();
@@ -2316,6 +2375,8 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
             if (r < 0) return (uint32_t)r;
             value = PROC_FD_PTS(n);
         }
+        int dslot = fd_claim(p, 0);
+        if (dslot < 0) { pty_close(PROC_FD_IS_PTM(value) ? -300 - value : -320 - value, !PROC_FD_IS_PTM(value)); return (uint32_t)-EMFILE; }
         p->fd[dslot] = value;
         p->fd_flags[dslot] = (flags & LINUX_O_CLOEXEC) ? LINUX_FD_CLOEXEC : 0;
         p->fd_open_flags[dslot] = (flags & ~LINUX_O_CLOEXEC) | 2u;
@@ -2352,9 +2413,7 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
 
     /* the few devices programs expect: OpenSSL waits for /dev/urandom before it will start */
     if (!strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random") || !strcmp(path, "/dev/null") || !strcmp(path, "/dev/zero")) {
-        int dslot = -1;
-        for (int i = 0; i < PROC_MAX_FDS; i++)
-            if (p->fd[i] == -1) { dslot = i; break; }
+        int dslot = fd_claim(p, 0);
         if (dslot < 0) return (uint32_t)-EMFILE;
         p->fd[dslot] = path[5] == 'n' ? PROC_FD_NULL : PROC_FD_URANDOM;
         p->fd_flags[dslot] = (flags & LINUX_O_CLOEXEC) ? LINUX_FD_CLOEXEC : 0;
@@ -2367,47 +2426,11 @@ static uint32_t linux_open_path_inner(uint64_t path_ptr, uint32_t flags, uint32_
     char absolute_path[FS_NAME_LEN];
     strncpy(absolute_path, vfs_abspath(path), sizeof(absolute_path) - 1);
     absolute_path[sizeof(absolute_path) - 1] = 0;
-    int slot = -1;
-    for (int i = 0; i < PROC_MAX_FDS; i++)
-        if (p->fd[i] == -1) { slot = i; break; }
+    int slot = fd_claim(p, 0);
     if (slot < 0) return (uint32_t)-EMFILE;
-
-    vfs_entry_t path_stat;
-    int is_dir = vfs_stat(path, &path_stat) == 0 && path_stat.is_dir;
-    if (is_dir) {
-        if ((flags & 3u) != 0 || (flags & 0x200u) || (flags & 0x40u))
-            return (uint32_t)-EISDIR;
-        if (vfs_access(path, VFS_ACC_R) != 0) return (uint32_t)-EACCES;
-        p->fd[slot] = PROC_FD_DIRECTORY;
-        strncpy(p->fdpath[slot], absolute_path, VFS_NAME_LEN - 1);
-        p->fdpath[slot][VFS_NAME_LEN - 1] = 0;
-        p->fd_dir_offset[slot] = 0;
-    } else {
-        if (flags & 0x10000u) {                          /* O_DIRECTORY: there, but not a directory; or not there */
-            if (vfs_stat(path, &path_stat) == 0) return (uint32_t)-ENOTDIR;
-            return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-ENOENT;
-        }
-        int vflags = (flags & 3u) == 2 ? VFS_RDWR :
-                     (flags & 3u) == 1 ? VFS_WRONLY : VFS_RDONLY;
-        if (flags & 0x40u) vflags |= VFS_CREAT;
-        if (flags & 0x200u) vflags |= VFS_TRUNC;
-        if (flags & 0x400u) vflags |= VFS_APPEND;
-        int existed = vfs_stat(path, &path_stat) == 0;
-        int vfd = vfs_open(path, vflags);
-        if (vfd < 0)
-            return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-ENOENT;
-        /* a file this open made has the mode the program asked for, less its umask (git creates the
-         * executables of a checkout with 0777 and reads the bit back to see whether they changed) */
-        if (!existed && (flags & 0x40u) && (mode & 07777u) && vfs_chmod_supported(path))
-            vfs_chmod(path, (mode & ~(p->umask_set ? p->umask : 022u)) & 07777u);
-        p->fd[slot] = vfd;
-        if (vfs_fd_get_path(vfd, p->fdpath[slot], VFS_NAME_LEN) < 0)
-            strncpy(p->fdpath[slot], absolute_path, VFS_NAME_LEN - 1);
-        p->fdpath[slot][VFS_NAME_LEN - 1] = 0;
-    }
-    p->fd_flags[slot] = (flags & LINUX_O_CLOEXEC) ? LINUX_FD_CLOEXEC : 0;
-    p->fd_open_flags[slot] = flags & ~LINUX_O_CLOEXEC;
-    return (uint32_t)(slot + 3);
+    uint32_t r = open_file_at(p, slot, path, absolute_path, flags, mode);
+    fd_give_back(p, slot);                                   /* (when it could not be opened) */
+    return r;
 }
 
 static int linux_leap_year(int year)
@@ -3075,11 +3098,14 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
                 return (uint32_t)count;
             }
             if (proc_pipe_endpoint(p, fd, 0) >= 0) {
+                uint32_t done = 0;                       /* a descriptor that blocks takes all of it, however much more than the pipe holds (Wine's requests) */
                 for (;;) {
-                    uint32_t r = linux_pipe_write(p, fd, b, (uint32_t)count);
-                    if (r != (uint32_t)-EAGAIN || (p->fd_open_flags[fd - 3] & 0x800u)) return r;
-                    if (linux_signal_waiting()) return (uint32_t)-EINTR;
-                    task_yield();
+                    uint32_t r = linux_pipe_write(p, fd, b + done, (uint32_t)count - done);
+                    if (p->fd_open_flags[fd - 3] & 0x800u) return r;
+                    if ((int32_t)r >= 0) { done += r; if (done >= (uint32_t)count) return done; }
+                    else if (r != (uint32_t)-EAGAIN) return done ? done : r;
+                    if (linux_signal_waiting()) return done ? done : (uint32_t)-EINTR;
+                    if (r == (uint32_t)-EAGAIN) task_yield();
                 }
             }
             int vfd = proc_vfd(proc_current(), fd);
@@ -3258,15 +3284,14 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
                 int is_console = fd <= 2;
                 if (!is_console && (fd - 3 >= PROC_MAX_FDS || p->fd[fd - 3] == -1)) return (uint32_t)-EBADF;
                 int from = (int)c < 3 ? 0 : (int)c - 3;
-                int ns = -1;
-                for (int i = from; i < PROC_MAX_FDS; i++) if (p->fd[i] == -1) { ns = i; break; }
+                int ns = fd_claim(p, from);
                 if (ns < 0) return (uint32_t)-EMFILE;
                 if (is_console) {                              /* the console has no slot: the copy is an alias of it */
                     p->fd[ns] = PROC_FD_CONSOLE(fd);
                     p->fd_open_flags[ns] = 2u; p->fdpath[ns][0] = 0; p->fd_dir_offset[ns] = 0;
                 } else {
                     int r = syscall_fd_inherit(p, fd - 3, p, ns);
-                    if (r < 0) return (uint32_t)r;
+                    if (r < 0) { fd_give_back(p, ns); return (uint32_t)r; }
                 }
                 p->fd_flags[ns] = cmd == 1030 ? LINUX_FD_CLOEXEC : 0;
                 return (uint32_t)ns + 3u;

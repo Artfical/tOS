@@ -5,10 +5,9 @@
 
 ## kernel | Improved
 - The kernel's memory allocator is new. It looked through every block it had for each request, with interrupts off, and never joined blocks that were given back, so the system got slower and larger the longer it ran. Finding room now takes the same few steps however much is in use, and what is free goes back to the system.
+- Threads that open files at the same moment no longer get the same descriptor, and programs that connect to a server at once all reach it.
+- A write to a pipe or a local socket takes all of the data, as on Linux, also when it is more than fits at once.
 - More at once: 64 programs (40 before), 512 pipes, 256 sockets, and 512 descriptors watched with `epoll` in each program (32 before).
-
-## apps | Improved
-- Linux programs in a window (Firefox, LibreOffice, VLC, Geany, Wine) give their pictures to the screen through shared memory: in a test 6 times as many a second.
 
 ## network | Added
 - Programs can ask which network interfaces there are and what addresses they have (`getifaddrs`, `if_nameindex`, `SIOCGIFCONF` and the like).

@@ -27,6 +27,7 @@
 #define PROC_FD_URANDOM   (-5)          /* /dev/urandom and /dev/random */
 #define PROC_FD_NULL      (-6)          /* /dev/null */
 #define PROC_FD_CONSOLE(i) (-7 - (i))   /* a dup() of the console's 0, 1 or 2 (-7..-9) */
+#define PROC_FD_CLAIMED (-10)           /* a place taken for a descriptor that is being opened */
 #define PROC_FD_IS_CONSOLE(v) ((v) <= -7 && (v) >= -9)
 #define PROC_FD_PTM(i)  (-300 - (i))    /* the master of pseudo-terminal i (kernel/fs/pty.c), 8 of them */
 #define PROC_FD_PTS(i)  (-320 - (i))    /* its slave */
