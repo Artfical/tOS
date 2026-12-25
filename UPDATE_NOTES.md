@@ -8,6 +8,7 @@
 ## disks | Fixed
 - On an installed system deleting a file never gave its space back, so the disk only got fuller. It does now. The first start after this update looks through the disk once and frees what files deleted earlier had left.
 - Empty folders on the startup disk can be removed.
+- `mkdir name` and `mv` in the Terminal work in the folder you are in. `mkdir` said nothing and made the folder somewhere else, in memory.
 - A slow disk no longer loses data: the IDE driver gave up on a disk that was busy for some seconds, and the file system went on as if the block had been read or written. It waits up to 30 seconds now, and an error stops the write and is reported.
 - A disk that gets full in the middle of a file leaves the file as long as what was written.
 

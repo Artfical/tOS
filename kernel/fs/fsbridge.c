@@ -74,17 +74,12 @@ int fsbridge_delete(const char *path)
 
 int fsbridge_mkdir(const char *path)
 {
-    if (vfs_path_has_mount(path)) return vfs_mkdir(path, 0);
-    return ramfs_mkdir(path);
+    return vfs_mkdir(path, 0);                           /* (a relative name too: it went into the root folder in memory) */
 }
 
 int fsbridge_rename(const char *old, const char *new_path)
 {
-    int old_vfs = vfs_path_has_mount(old);
-    int new_vfs = vfs_path_has_mount(new_path);
-    if (old_vfs != new_vfs) return -1;
-    if (old_vfs) return vfs_rename(old, new_path);
-    return ramfs_rename(old, new_path);
+    return vfs_rename(old, new_path);
 }
 
 int fsbridge_list(const char *path, vfs_entry_t *entries, int max)
