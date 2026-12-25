@@ -61,11 +61,23 @@ Replace `/dev/sdX` with your stick. Check the name with `lsblk` first: writing t
 |---|---|
 | CPU | x86-64 (64-bit). 32-bit programs run as well |
 | Memory | 1 GB or more recommended |
-| Boot | BIOS, through GRUB (Multiboot). The image is a bootable disc |
+| Boot | BIOS. The image is a bootable disc (GRUB); an installed disk starts by itself |
 | Display | A VBE framebuffer such as QEMU's `-vga std`, VirtualBox and VMware: 1280x720 by default, 1024x768 to 1920x1080 in Settings. Without one, tOS falls back to a text-mode desktop |
 | Input | PS/2 keyboard and mouse (virtual machines provide them) |
 | Network | virtio-net, Intel E1000, Realtek RTL8139, AMD PCnet or NE2000 |
 | Disk | Not needed to try tOS. An IDE, SATA or NVMe disk is needed to install it (before 0.9.183: IDE only) |
+
+## Starting without the disc
+
+From 0.9.184 on, an installed disk starts tOS by itself: when the installer is done, restart and take `tOS.iso` out of the drive (with the disc still in, most machines go on starting from it, which works too).
+
+A disk installed by an earlier version gets this as well, and keeps everything on it:
+
+1. Start the computer once from the 0.9.184 disc (or a newer one), or let Software Update install 0.9.184.
+2. Log in and leave it on for a few minutes. The system copies itself to the disk in the background.
+3. Shut down, take the disc out, and start.
+
+This needs a computer (or virtual machine) that starts with a BIOS; UEFI is not supported yet.
 
 ## What you see first
 

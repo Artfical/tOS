@@ -15,7 +15,7 @@ tOS is a **monolithic kernel**: the scheduler, memory manager, file systems, net
 
 ## Boot
 
-1. **GRUB** loads the kernel at 2 MB through Multiboot (1 or 2) and starts it.
+1. From the disc, **GRUB** loads the kernel at 2 MB through Multiboot (1 or 2) and starts it. From an installed disk, tOS's own **boot code** does (`kernel/boot/diskboot.s`): it is in the first 4 KB of the disk, which the file system leaves alone, with a list of the blocks where the kernel and the initrd are.
 2. The kernel sets up the **descriptor tables** (GDT and IDT), **exception and interrupt handlers**, and the timer.
 3. It reads the **memory map**, starts a **page-frame allocator** and the **kernel heap**.
 4. The **initial file system image** (initrd) is imported into the RAM file system, which becomes `/`.
