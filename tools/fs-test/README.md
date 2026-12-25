@@ -13,3 +13,10 @@ Check the result with the filesystem's own fsck (`e2fsck -fn`, `fsck.vfat -n`,
 `cmptree.py HARNESS IMG SRCDIR` reads every file of SRCDIR through the driver (script `hash:`
 command, FNV-1a 64) and reports any difference; use it on images made with
 `mkfs.btrfs -r`, `mkfs.ext4 -d` or a loop mount to check read support byte for byte.
+
+## tFS
+
+`tfsk_fuzz.c` does the same for tFS (`kernel/fs/tfsk.c`): random operations against a model, and `list` to compare what is on the image afterwards.
+`tfsk_check.py IMG` then looks at the image without any of the driver's code: every block and inode in use has one owner and is marked, nothing else is.
+Built with `-DOLD` and the driver from before 0.9.184, it makes volumes of version 1, which the present driver has to change to version 2 with every file as
+it was; `tfsk_check.py IMG --share N` first gives N blocks to two files each, the damage two programs writing at once could do before 0.9.182.

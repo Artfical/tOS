@@ -119,7 +119,7 @@ int ahci_init(ahci_hba_t *hba)
 
 static int ahci_wait_idle(ahci_hba_t *hba, int port, int slot)
 {
-    uint64_t until = debugmon_uptime_ms64() + 15000;          /* a busy disk may take seconds */
+    uint64_t until = debugmon_uptime_ms64() + 30000;          /* a busy disk may take seconds */
     while (hba->ports[port]->ci & (1u << slot)) {
         if ((hba->ports[port]->is & (1u << 30)) || debugmon_uptime_ms64() > until) {
             ahci_port_stop(hba->ports[port]);                /* the command is dropped: the next one starts afresh */

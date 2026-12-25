@@ -14,7 +14,7 @@
 #define NVME_REG_DBL   0x1000
 
 #define ADMIN_QUEUE_DEPTH 4
-#define NVME_WAIT_MS 15000       /* a busy disk (or a busy host) may take seconds; a count of loops was over in 15 ms */
+#define NVME_WAIT_MS 30000       /* a busy disk (or a busy host) may take seconds; a count of loops was over in 15 ms */
 
 static inline uint32_t reg_r32(nvme_device_t *dev, uint32_t off)
 {

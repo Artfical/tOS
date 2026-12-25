@@ -198,15 +198,15 @@ int diskboot_set(unsigned build, const char *kernel, const uint8_t *k, uint32_t 
     }
     if (ok) {                                                /* the list goes in the file the present record does not use */
         static const char *const names[2] = { "/system/boot/blocks.a", "/system/boot/blocks.b" };
-        uint32_t cur0 = 0, other = 0;
+        uint32_t cur0 = 0, curn = 0, other[MAXLIST];
         why = "the list could not be written";
         job_t r = { .first = first };
         if (vfs_fs_call("/mnt", read_first, &r) != 0) ok = 0;
         total = r.total;
-        if (ok && is_record(first + (SECTORS - 1) * 512)) cur0 = ((const record_t *)(first + (SECTORS - 1) * 512))->list[0];
+        if (ok && is_record(first + (SECTORS - 1) * 512)) { cur0 = ((const record_t *)(first + (SECTORS - 1) * 512))->list[0]; curn = ((const record_t *)(first + (SECTORS - 1) * 512))->nlist; }
         int use = 0;
-        job_t q = { .path = names[0], .blocks = &other, .n = 1 };
-        if (cur0 && vfs_exists("/mnt/system/boot/blocks.a") && vfs_fs_call("/mnt", blocks_of, &q) == 0 && other == cur0) use = 1;
+        job_t q = { .path = names[0], .blocks = other, .n = curn };
+        if (cur0 && curn <= MAXLIST && vfs_exists("/mnt/system/boot/blocks.a") && vfs_fs_call("/mnt", blocks_of, &q) == 0 && other[0] == cur0) use = 1;
         char path[64] = "/mnt";
         strcat(path, names[use]);
         if (ok) ok = write_whole(path, pairs, rec->nlist * TFSK_BLOCK_SIZE) == 0;

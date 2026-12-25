@@ -11,7 +11,9 @@
 #define TFSK_INODES_PER_BLK (TFSK_BLOCK_SIZE / TFSK_INODE_SIZE)
 #define TFSK_DIRECT_BLOCKS  12
 #define TFSK_INLINE_MAX     60
-#define TFSK_MAX_INODES     65536
+#define TFSK_MAX_INODES     65536      /* the inode table's room */
+#define TFSK_USABLE_INODES  32768      /* what the one block of the inode bitmap can count */
+#define TFSK_VERSION        2          /* 2: every block in use is known to belong to one file (tfsk_check), so a deleted file's can be given back */
 #define TFSK_ROOT_INODE     2
 #define TFSK_MAX_NAME       255
 #define TFSK_MAX_VOLUME     64
@@ -90,6 +92,7 @@ typedef struct {
     uint32_t ino;
     uint32_t offset;
     int flags;
+    int gone;                   /* deleted meanwhile: the last one to close it frees it */
 } tfsk_file_t;
 
 typedef struct {
@@ -111,6 +114,7 @@ int  tfsk_mount(tfsk_t *fs, ata_device_t *dev);
 int  tfsk_umount(tfsk_t *fs);
 int  tfsk_format(ata_device_t *dev, uint64_t blocks, const char *volume);
 int  tfsk_probe_and_mount(tfsk_t *fs);
+int  tfsk_check(tfsk_t *fs);                    /* makes the bitmaps what the files say; 0 = the volume is version 2 now */
 int  tfsk_file_blocks(tfsk_t *fs, const char *path, uint32_t *blocks, uint32_t n);      /* where the file's n blocks are; it must have exactly that many */
 int  tfsk_probe(ata_device_t *dev);           /* 0 = a tFS is on it; read-only */
 void tfsk_mount_vfs(tfsk_t *fs, const char *mount_point);

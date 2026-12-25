@@ -5,6 +5,7 @@
 #include "terminal.h"
 #include "serial.h"
 #include "scheduler.h"
+#include "debugmon.h"
 ata_device_t ata_devices[ATA_MAX_DEVICES];
 int ata_device_count = 0;
 
@@ -17,13 +18,23 @@ static void ata_delay400(ata_device_t *dev)
     for (int i = 0; i < 4; i++) inb(dev->ctrl_base);
 }
 
-static int ata_wait(ata_device_t *dev, int timeout)
+#define ATA_WAIT_MS 30000          /* a disk that is busy (or whose host is: a flush there may take many seconds) is not a broken one */
+
+/* one look at the clock while the disk is busy; other programs run meanwhile, once it takes longer than a moment. 0 = the time is over */
+static int ata_patience(uint64_t since, uint32_t ms)
 {
-    (void)timeout;
-    for (int i = 0; i < 4000000; i++) {
-        uint8_t s = inb(dev->io_base + ATA_REG_STATUS);
-        if (!(s & ATA_STATUS_BSY)) return 0;
-    }
+    uint64_t t = debugmon_uptime_ms64() - since;
+    if (t > ms) return 0;
+    if (t > 5 && task_current()) task_yield();
+    return 1;
+}
+
+static int ata_wait(ata_device_t *dev, uint32_t ms)
+{
+    uint64_t since = debugmon_uptime_ms64();
+    do {
+        for (int i = 0; i < 200; i++) if (!(inb(dev->io_base + ATA_REG_STATUS) & ATA_STATUS_BSY)) return 0;
+    } while (ata_patience(since, ms));
     serial_write("ata_wait: TIMEOUT\n");
     return -1;
 }
@@ -32,12 +43,15 @@ static int ata_wait(ata_device_t *dev, int timeout)
 static int ata_poll(ata_device_t *dev, int need_drq)
 {
     ata_delay400(dev);
-    for (int i = 0; i < 4000000; i++) {
-        uint8_t s = inb(dev->io_base + ATA_REG_STATUS);
-        if (s & ATA_STATUS_BSY) continue;
-        if (s & (ATA_STATUS_ERR | ATA_STATUS_DF)) return -1;
-        if (!need_drq || (s & ATA_STATUS_DRQ)) return 0;
-    }
+    uint64_t since = debugmon_uptime_ms64();
+    do {
+        for (int i = 0; i < 200; i++) {
+            uint8_t s = inb(dev->io_base + ATA_REG_STATUS);
+            if (s & ATA_STATUS_BSY) continue;
+            if (s & (ATA_STATUS_ERR | ATA_STATUS_DF)) return -1;
+            if (!need_drq || (s & ATA_STATUS_DRQ)) return 0;
+        }
+    } while (ata_patience(since, ATA_WAIT_MS));
     return -1;
 }
 
@@ -91,7 +105,7 @@ int ata_identify(ata_device_t *dev, int is_slave)
     outb(dev->io_base + ATA_REG_LBA_HIGH, 0);
     outb(dev->io_base + ATA_REG_CMD, ATA_CMD_IDENTIFY);
     if (inb(dev->io_base + ATA_REG_STATUS) == 0) return -1;
-    if (ata_wait(dev, 10000)) return -1;
+    if (ata_wait(dev, 5000)) return -1;
     uint16_t buf[256];
     memset(buf, 0, sizeof(buf));
     for (int i = 0; i < 256; i++)
@@ -150,10 +164,10 @@ static int ata_issue(ata_device_t *dev, uint64_t lba, uint32_t count, int write)
     int ext = dev->lba48 && (lba + count > ATA_LBA28_LIMIT);
     if (!ext && lba + count > ATA_LBA28_LIMIT) return -1;
 
-    if (ata_wait(dev, 10000)) return -1;
+    if (ata_wait(dev, ATA_WAIT_MS)) return -1;
     outb(dev->io_base + ATA_REG_DRIVE, 0xE0 | (dev->slave ? 0x10 : 0) | (ext ? 0 : (uint8_t)((lba >> 24) & 0x0F)));
     ata_delay400(dev);
-    if (ata_wait(dev, 10000)) return -1;
+    if (ata_wait(dev, ATA_WAIT_MS)) return -1;
 
     if (ext) {
         outb(dev->io_base + ATA_REG_SECTORS, (uint8_t)(count >> 8));
@@ -218,7 +232,7 @@ static int flush_cache(ata_device_t *dev)
 {
     if (!dev || !dev->present) return -1;
     if (dev->unflushed == 0) return 0;
-    if (ata_wait(dev, 10000)) return -1;
+    if (ata_wait(dev, ATA_WAIT_MS)) return -1;
     outb(dev->io_base + ATA_REG_DRIVE, 0xE0 | (dev->slave ? 0x10 : 0));
     ata_delay400(dev);
     outb(dev->io_base + ATA_REG_CMD, dev->lba48 ? ATA_CMD_FLUSH_EXT : ATA_CMD_FLUSH);
