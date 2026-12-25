@@ -1,12 +1,11 @@
-# tOS starts on UEFI computers
+# IDE disks are several times as fast
 
-## startup | Added
-- The disc and a USB stick made from it start with UEFI as well as with a BIOS. Secure Boot has to be off.
-- An installed disk starts by itself with UEFI too. The same disk works with both. A disk installed by an earlier version gets this after the update: log in and leave the computer on for a few minutes.
-- Shut Down turns the computer off. Until now it only showed that it was safe to do so by hand.
+## disks | Improved
+- IDE disks (the usual ones in many virtual machines) carry their data into memory themselves (DMA) instead of having the processor move every word. The last step of an installation took 56 seconds instead of 383 in a test. If a disk makes a mistake this way, tOS goes back to the old way for it and writes the data again.
 
-## startup | Fixed
-- tOS uses all of the memory on computers whose firmware keeps parts of it for itself.
-- tOS starts about 5 seconds sooner: a test of the clock that was meant to be temporary ran at every start.
-- The clock that times animations and waiting is exact on every start. On a busy virtual machine it could be off.
-- `sleep` in the Terminal waits as long as it is told. It was over too soon.
+## disks | Fixed
+- The number of free blocks on the startup disk could be off by one after the computer was switched off.
+
+## apps | Improved
+- 64-bit programs can run 32-bit code, with a thread segment for each thread. This is what the coming version of the `wine` package needs for 32-bit Windows programs.
+- More than 16 threads of 32-bit programs can run at once.

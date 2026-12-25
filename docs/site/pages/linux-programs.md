@@ -1,5 +1,5 @@
 title: Linux programs
-lede: tOS runs programs built for Linux on x86-64, and for 32-bit x86, without changes. You install them with tpkg and start them from the Terminal. This page explains what runs, how, and what does not work yet.
+lede: tOS runs programs built for Linux on x86-64 without changes. You install them with tpkg and start them from the Terminal. This page explains what runs, how, and what does not work yet.
 ---
 ## What runs
 
@@ -78,7 +78,7 @@ You get job control in an SSH session and in the Terminal app: `Ctrl+Z`, `fg`, `
 
 ## 32-bit programs
 
-32-bit x86 Linux programs run too, next to 64-bit ones, and so do the older tOS programs (`.t`).
+32-bit x86 Linux programs run next to 64-bit ones if they are linked statically and for the address where tOS keeps them: `gcc -m32 -static -Wl,-Ttext-segment=0x80000000 program.c`. A 32-bit program as other systems have it does not start. The older tOS programs (`.t`) run too.
 
 ## What does not work yet
 

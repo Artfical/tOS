@@ -2571,15 +2571,24 @@ static void tls_desc_bits(uint32_t flags, uint8_t *access, uint8_t *gran)
     if (!not_present) *access |= 0x80u;
 }
 
-/* fork: the same TLS segment in a GDT entry of the child's own; the entry or -1 */
-int lx_tls_clone(uint32_t base, uint32_t limit, uint32_t flags)
+/* a segment of the thread's own: entry -1 takes a free one. The entry or an error */
+static int tls_set(task_t *t, const linux_user_desc_t *desc, int entry)
 {
-    int entry = gdt_tls_alloc(-1);
-    if (entry < 0) return -1;
+    if ((desc->flags & ~0xFFu) || (desc->flags & 0x80u) || desc->limit > 0xFFFFFu) {
+        if (desc->limit != 0xFFFFFFFFu) return -EINVAL;      /* (Wine says ~0: Linux takes the 20 bits there are) */
+    }
+    int empty = desc->flags == 0x28u && !desc->base_addr && !desc->limit;       /* read-only and not present: the entry is free again */
+    if (!empty && !(desc->flags & (1u << 5)) && !user_range_ok(desc->base_addr, 1)) return -EINVAL;
+    int k = entry - GDT_TLS_FIRST;
+    if (entry == -1) for (k = 0; k < GDT_TLS_SLOTS && t->tls_desc[k]; k++) {}
+    if (k < 0 || k >= GDT_TLS_SLOTS) return entry == -1 ? -ESRCH : -EINVAL;
     uint8_t access, gran;
-    tls_desc_bits(flags, &access, &gran);
-    if (gdt_tls_set(entry, base, limit, access, gran) != 0) { gdt_tls_release(entry); return -1; }
-    return entry;
+    tls_desc_bits(desc->flags, &access, &gran);
+    t->tls[k].base = desc->base_addr;
+    t->tls[k].limit = desc->limit & 0xFFFFFu;
+    t->tls[k].flags = desc->flags;
+    t->tls_desc[k] = empty ? 0 : gdt_descriptor(desc->base_addr, desc->limit & 0xFFFFFu, access, gran);
+    return k + GDT_TLS_FIRST;
 }
 
 static uint32_t linux_set_thread_area(uint64_t user_desc_ptr)
@@ -2588,32 +2597,11 @@ static uint32_t linux_set_thread_area(uint64_t user_desc_ptr)
     linux_user_desc_t desc;
     if (!t || !user_wr_ok(user_desc_ptr, sizeof(desc))) return (uint32_t)-EFAULT;
     memcpy(&desc, (const void *)(uintptr_t)user_desc_ptr, sizeof(desc));
-    if ((desc.flags & ~0xFFu) || (desc.flags & 0x80u) || desc.limit > 0xFFFFFu)
-        return (uint32_t)-EINVAL;
-    if (!(desc.flags & (1u << 5)) && !user_range_ok(desc.base_addr, 1))
-        return (uint32_t)-EINVAL;
-
-    int entry = desc.entry_number;
-    if (entry == -1) {
-        if (t->tls_gdt_entry >= 0) entry = t->tls_gdt_entry;
-        else entry = gdt_tls_alloc(-1);
-    } else if (t->tls_gdt_entry >= 0) {
-        if (entry != t->tls_gdt_entry) return (uint32_t)-EINVAL;
-    } else {
-        entry = gdt_tls_alloc(entry);
-    }
-    if (entry < 0) return (uint32_t)-ESRCH;
-
-    uint8_t access, gran;
-    tls_desc_bits(desc.flags, &access, &gran);
-    if (gdt_tls_set(entry, desc.base_addr, desc.limit, access, gran) != 0) {
-        if (entry != t->tls_gdt_entry) gdt_tls_release(entry);
-        return (uint32_t)-EINVAL;
-    }
-    t->tls_gdt_entry = entry;
-    t->tls_base = desc.base_addr;
-    t->tls_limit = desc.limit;
-    t->tls_flags = desc.flags;
+    int entry = tls_set(t, &desc, desc.entry_number);
+    if (entry < 0) return (uint32_t)entry;
+    uint64_t flags = irq_save();
+    gdt_tls_load(t->tls_desc);
+    irq_restore(flags);
     desc.entry_number = entry;
     memcpy((void *)(uintptr_t)user_desc_ptr, &desc, sizeof(desc));
     return 0;
@@ -2625,45 +2613,12 @@ static uint32_t linux_get_thread_area(uint64_t user_desc_ptr)
     linux_user_desc_t desc;
     if (!t || !user_wr_ok(user_desc_ptr, sizeof(desc))) return (uint32_t)-EFAULT;
     memcpy(&desc, (const void *)(uintptr_t)user_desc_ptr, sizeof(desc));
-    if (t->tls_gdt_entry < 0 || desc.entry_number != t->tls_gdt_entry)
-        return (uint32_t)-EINVAL;
-    desc.base_addr = t->tls_base;
-    desc.limit = t->tls_limit;
-    desc.flags = t->tls_flags;
+    int k = desc.entry_number - GDT_TLS_FIRST;
+    if (k < 0 || k >= GDT_TLS_SLOTS) return (uint32_t)-EINVAL;
+    desc.base_addr = t->tls[k].base;
+    desc.limit = t->tls[k].limit;
+    desc.flags = t->tls_desc[k] ? t->tls[k].flags : 0x28u;
     memcpy((void *)(uintptr_t)user_desc_ptr, &desc, sizeof(desc));
-    return 0;
-}
-
-static int linux_clone_tls(uint64_t user_desc_ptr, int *entry_out,
-                           uint32_t *base_out, uint32_t *limit_out, uint32_t *flags_out)
-{
-    linux_user_desc_t desc;
-    if (!user_range_ok(user_desc_ptr, sizeof(desc))) return -EFAULT;
-    memcpy(&desc, (const void *)(uintptr_t)user_desc_ptr, sizeof(desc));
-    if ((desc.flags & ~0xFFu) || (desc.flags & 0x80u) || desc.limit > 0xFFFFFu ||
-        (!(desc.flags & (1u << 5)) && !user_range_ok(desc.base_addr, 1))) return -EINVAL;
-
-    int entry = gdt_tls_alloc(-1); /* a global GDT needs a distinct descriptor per host task */
-    if (entry < 0) return -ESRCH;
-    uint32_t contents = (desc.flags >> 1) & 3u;
-    uint32_t read_only = (desc.flags >> 3) & 1u;
-    uint32_t not_present = (desc.flags >> 5) & 1u;
-    uint32_t useable = (desc.flags >> 6) & 1u;
-    uint32_t limit_pages = (desc.flags >> 4) & 1u;
-    uint32_t seg32 = desc.flags & 1u;
-    uint8_t access = (uint8_t)(0x70u | (contents << 2) | (read_only ? 0u : 2u));
-    uint8_t gran = (uint8_t)((seg32 ? 0x40u : 0u) |
-                             (limit_pages ? 0x80u : 0u) |
-                             (useable ? 0x10u : 0u));
-    if (!not_present) access |= 0x80u;
-    if (gdt_tls_set(entry, desc.base_addr, desc.limit, access, gran) != 0) {
-        gdt_tls_release(entry);
-        return -EINVAL;
-    }
-    *entry_out = entry;
-    *base_out = desc.base_addr;
-    *limit_out = desc.limit;
-    *flags_out = desc.flags;
     return 0;
 }
 
@@ -2739,13 +2694,12 @@ static uint32_t linux_clone(registers_t *regs, uint32_t flags, uint64_t child_st
     if (child_tid && (flags & (LINUX_CLONE_CHILD_SETTID | LINUX_CLONE_CHILD_CLEARTID)) &&
         !user_wr_ok(child_tid, sizeof(uint32_t))) return (uint32_t)-EFAULT;
 
-    int tls_entry = -1;
-    uint32_t tls_base = 0, tls_limit = 0, tls_flags = 0;
-    if ((flags & LINUX_CLONE_SETTLS) && p->linux_abi == 2) {
-        /* a 64-bit thread's TLS is its FS base, set below */
-    } else if (flags & LINUX_CLONE_SETTLS) {
-        int rc = linux_clone_tls(tls_ptr, &tls_entry, &tls_base, &tls_limit, &tls_flags);
-        if (rc < 0) return (uint32_t)rc;
+    linux_user_desc_t tls;
+    int tls32 = (flags & LINUX_CLONE_SETTLS) && p->linux_abi != 2;       /* (a 64-bit thread's TLS is its FS base) */
+    if (tls32) {
+        if (!user_range_ok(tls_ptr, sizeof(tls))) return (uint32_t)-EFAULT;
+        memcpy(&tls, (const void *)(uintptr_t)tls_ptr, sizeof(tls));
+        if (tls.entry_number < GDT_TLS_FIRST || tls.entry_number >= GDT_TLS_FIRST + GDT_TLS_SLOTS) return (uint32_t)-EINVAL;
     }
 
     /* the new thread's stack comes from the program's memory, which is brought in when touched (Go's thread
@@ -2755,15 +2709,14 @@ static uint32_t linux_clone(registers_t *regs, uint32_t flags, uint64_t child_st
     task_preempt_disable();
     int tid = task_spawn_user_thread(regs, child_stack, p, p->pgdir,
                                      (flags & LINUX_CLONE_PARENT) ? parent->thread_group : p->pid,
-                                     tls_entry, tls_base, tls_limit, tls_flags,
                                      (flags & LINUX_CLONE_CHILD_CLEARTID) ? child_tid : 0);
     if (tid < 0) {
         task_preempt_enable();
-        if (tls_entry >= 0) gdt_tls_release(tls_entry);
         return (uint32_t)-EAGAIN;
     }
     {
         task_t *child = task_by_pid((uint32_t)tid);
+        if (child && tls32) tls_set(child, &tls, tls.entry_number);
         if (child && p->linux_abi == 2) {
             child->fs_base = (flags & LINUX_CLONE_SETTLS) ? tls_ptr : parent->fs_base;
             child->gs_base = parent->gs_base;

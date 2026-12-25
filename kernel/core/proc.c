@@ -716,11 +716,8 @@ int proc_execve_argv(const char *path_in, const char *const argv[], const char *
         if (!(p->fd_flags[i] & 1u)) continue;           /* Linux FD_CLOEXEC */
         proc_fd_close(p, i);
     }
-    if (t->tls_gdt_entry >= 0) {
-        gdt_tls_release(t->tls_gdt_entry);
-        t->tls_gdt_entry = -1;
-        t->tls_base = t->tls_limit = t->tls_flags = 0;
-    }
+    memset(t->tls, 0, sizeof(t->tls));
+    memset(t->tls_desc, 0, sizeof(t->tls_desc));
     t->fs_base = 0;
     t->gs_base = 0;
     for (int i = 1; i <= 64; i++)                       /* handlers do not survive; ignoring does */
@@ -826,13 +823,8 @@ int proc_fork(void *regs_ptr, int share_vm, uint64_t child_stack)
             c->fd_flags[i] = 0;
         }
 
-    int tls = -1;
-    if (pt->tls_gdt_entry >= 0) {                       /* a 32-bit program's TLS: a GDT entry of its own */
-        tls = lx_tls_clone(pt->tls_base, pt->tls_limit, pt->tls_flags);
-    }
-    int pid = task_spawn_fork(regs, (const uint8_t *)regs - 520, c, dir, child_stack, tls);
+    int pid = task_spawn_fork(regs, (const uint8_t *)regs - 520, c, dir, child_stack);
     if (pid < 0) {
-        if (tls >= 0) gdt_tls_release(tls);
         for (int i = 0; i < PROC_MAX_FDS; i++) proc_fd_close(c, i);
         if (!share_vm) { linux64_mm_free(c); paging_destroy_dir(dir); }
         c->used = 0;

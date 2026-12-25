@@ -6,6 +6,9 @@
 #include "serial.h"
 #include "scheduler.h"
 #include "debugmon.h"
+#include "memory.h"
+#include "paging.h"
+#include "pci.h"
 ata_device_t ata_devices[ATA_MAX_DEVICES];
 int ata_device_count = 0;
 
@@ -96,6 +99,36 @@ static void ata_report(const char *what, ata_device_t *dev, uint64_t lba, uint32
     serial_write(b);
 }
 
+/* ---- DMA: the controller (PCI class 01:01) carries the data itself, up to 64 KB for a command. One piece of memory of its own is used for all of
+ * it: a caller's buffer may lie anywhere. */
+#define DMA_BYTES   65536u
+#define DMA_SECTORS (DMA_BYTES / 512u)
+static uint16_t bm_base;
+static uint8_t *dma_room;                    /* 64 KB, not across a 64 KB border */
+static uint32_t *dma_list;                   /* its one entry: address, size (0 = 64 KB) and end mark */
+
+static void dma_find(void)
+{
+    pci_device_t p[4];
+    int n = pci_find_devices(0x01, 0x01, p, 4);
+    for (int i = 0; i < n && i < 4 && !bm_base; i++) {
+        if (!(p[i].prog_if & 0x80) || (p[i].prog_if & 0x05)) continue;       /* a bus master, on the ports of old (0x1F0, 0x170) */
+        uint32_t bar = pci_get_bar(p[i].bus, p[i].device, p[i].func, 4);
+        if (!(bar & 1) || !(bar & 0xFFF0u)) continue;
+        uint8_t *m = malloc(2 * DMA_BYTES + 64);
+        if (!m) return;
+        uint64_t at = (V2P(m) + DMA_BYTES - 1) & ~(uint64_t)(DMA_BYTES - 1);
+        if (at + DMA_BYTES > 0x100000000ull) { free(m); return; }
+        dma_room = (uint8_t *)P2V(at);
+        /* the list lies before or behind it, whichever has the room */
+        uint64_t list = at - V2P(m) >= 16 ? (V2P(m) + 7) & ~7ull : (at + DMA_BYTES + 7) & ~7ull;
+        dma_list = (uint32_t *)P2V(list);
+        uint32_t cmd = pci_read_config(p[i].bus, p[i].device, p[i].func, 4) & 0xFFFFu;
+        pci_write_config(p[i].bus, p[i].device, p[i].func, 4, cmd | 5u);
+        bm_base = (uint16_t)(bar & 0xFFF0u);
+    }
+}
+
 int ata_identify(ata_device_t *dev, int is_slave)
 {
     outb(dev->io_base + ATA_REG_DRIVE, is_slave ? 0xB0 : 0xA0);
@@ -121,13 +154,18 @@ int ata_identify(ata_device_t *dev, int is_slave)
         dev->model[i + 1] = buf[27 + i / 2] & 0xFF;
     }
     dev->model[40] = 0;
+    dev->bm = 0;
+    if (bm_base && (buf[49] & 0x100) && ((buf[53] & 4 ? buf[88] & 0x7F00 : 0) || (buf[63] & 0x0700)))      /* it can, and the firmware has chosen a mode */
+        dev->bm = (uint16_t)(bm_base + (dev->io_base == ATA_SECONDARY_IO ? 8 : 0));
     return 0;
 }
+
 int ata_init(void)
 {
     int bases[2] = { ATA_PRIMARY_IO, ATA_SECONDARY_IO };
     int ctrls[2] = { ATA_PRIMARY_CTRL, ATA_SECONDARY_CTRL };
     ata_device_count = 0;
+    if (!bm_base) dma_find();
 
     for (int bus = 0; bus < 2 && ata_device_count < ATA_MAX_DEVICES; bus++) {
         for (int slave = 0; slave < 2 && ata_device_count < ATA_MAX_DEVICES; slave++) {
@@ -159,7 +197,7 @@ static uint64_t ata_capacity(ata_device_t *dev)
 
 /* Issues one READ/WRITE command for 1..256 sectors and leaves the device at
  * the first DRQ-ready sector. Chooses LBA28 or LBA48 by address range. */
-static int ata_issue(ata_device_t *dev, uint64_t lba, uint32_t count, int write)
+static int ata_issue(ata_device_t *dev, uint64_t lba, uint32_t count, int write, int dma)
 {
     int ext = dev->lba48 && (lba + count > ATA_LBA28_LIMIT);
     if (!ext && lba + count > ATA_LBA28_LIMIT) return -1;
@@ -181,8 +219,50 @@ static int ata_issue(ata_device_t *dev, uint64_t lba, uint32_t count, int write)
     outb(dev->io_base + ATA_REG_LBA_HIGH, (uint8_t)(lba >> 16));
     uint8_t cmd = write ? (ext ? ATA_CMD_WRITE_PIO_EXT : ATA_CMD_WRITE_PIO)
                         : (ext ? ATA_CMD_READ_PIO_EXT : ATA_CMD_READ_PIO);
+    if (dma) cmd = write ? (ext ? ATA_CMD_WRITE_DMA_EXT : ATA_CMD_WRITE_DMA) : (ext ? ATA_CMD_READ_DMA_EXT : ATA_CMD_READ_DMA);
     outb(dev->io_base + ATA_REG_CMD, cmd);
     return ext;
+}
+
+/* One command of up to DMA_SECTORS, between the disk and dma_room. After an error the channel is reset and this disk goes on without DMA. */
+static int dma_transfer(ata_device_t *dev, uint64_t lba, uint32_t count, int write)
+{
+    uint16_t bm = dev->bm;
+    uint8_t dir = write ? 0 : 8;
+    dma_list[0] = (uint32_t)V2P(dma_room);
+    dma_list[1] = (count * 512u & 0xFFFFu) | 1u << 31;
+    asm volatile("mfence" ::: "memory");
+    outb(bm, dir);
+    outb(bm + 2, (uint8_t)((inb(bm + 2) & 0x60) | 6));       /* its error and interrupt marks are cleared by writing them */
+    outl(bm + 4, (uint32_t)V2P(dma_list));
+    int ok = 0;
+    if (ata_issue(dev, lba, count, write, 1) >= 0) {
+        outb(bm, dir | 1);
+        ata_delay400(dev);
+        uint64_t since = debugmon_uptime_ms64();
+        do {
+            for (int i = 0; i < 50 && !ok; i++) {
+                uint8_t s = inb(dev->ctrl_base), b = inb(bm + 2);
+                if (b & 2) { ok = -1; break; }
+                if (s & (ATA_STATUS_BSY | ATA_STATUS_DRQ)) continue;
+                if (s & (ATA_STATUS_ERR | ATA_STATUS_DF)) ok = -1;
+                else if (!(b & 1)) ok = 1;                   /* the disk is ready and the controller has brought all of it to its place */
+            }
+        } while (!ok && ata_patience(since, ATA_WAIT_MS));
+    }
+    outb(bm, dir);
+    inb(dev->io_base + ATA_REG_STATUS);
+    asm volatile("" ::: "memory");
+    if (ok == 1) return 0;
+    ata_report(write ? "ata_dma_write" : "ata_dma_read", dev, lba, count);
+    for (int i = 0; i < ata_device_count; i++) if (ata_devices[i].bm == bm) ata_devices[i].bm = 0;
+    outb(dev->ctrl_base, 0x06);
+    ata_delay400(dev); io_wait();
+    outb(dev->ctrl_base, 0x02);
+    uint64_t since = debugmon_uptime_ms64();
+    while (debugmon_uptime_ms64() - since < 5) asm volatile("pause");
+    ata_wait(dev, ATA_WAIT_MS);
+    return -1;
 }
 
 static int read_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, void *buf)
@@ -191,8 +271,12 @@ static int read_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, void *b
     if (lba + count > ata_capacity(dev)) return -1;
     uint8_t *out = (uint8_t *)buf;
     while (count > 0) {
+        if (dev->bm) {
+            uint32_t k = count > DMA_SECTORS ? DMA_SECTORS : count;
+            if (dma_transfer(dev, lba, k, 0) == 0) { memcpy(out, dma_room, (size_t)k * 512); lba += k; out += k * 512; count -= k; continue; }
+        }
         uint32_t n = count > ATA_MAX_PER_CMD ? ATA_MAX_PER_CMD : count;
-        if (ata_issue(dev, lba, n, 0) < 0) { ata_report("ata_read", dev, lba, n); return -1; }
+        if (ata_issue(dev, lba, n, 0, 0) < 0) { ata_report("ata_read", dev, lba, n); return -1; }
         uint16_t *ptr = (uint16_t *)out;
         for (uint32_t s = 0; s < n; s++) {
             if (ata_poll(dev, 1)) { ata_report("ata_read", dev, lba + s, n); return -1; }
@@ -211,8 +295,18 @@ static int write_sectors(ata_device_t *dev, uint64_t lba, uint32_t count, const 
     if (lba + count > ata_capacity(dev)) return -1;
     const uint8_t *in = (const uint8_t *)buf;
     while (count > 0) {
+        if (dev->bm) {
+            uint32_t k = count > DMA_SECTORS ? DMA_SECTORS : count;
+            memcpy(dma_room, in, (size_t)k * 512);
+            if (dma_transfer(dev, lba, k, 1) == 0) {
+                dev->unflushed += k;
+                if (dev->unflushed >= ATA_FLUSH_EVERY && flush_cache(dev)) return -1;
+                lba += k; in += k * 512; count -= k;
+                continue;
+            }
+        }
         uint32_t n = count > ATA_MAX_PER_CMD ? ATA_MAX_PER_CMD : count;
-        int ext = ata_issue(dev, lba, n, 1);
+        int ext = ata_issue(dev, lba, n, 1, 0);
         if (ext < 0) { ata_report("ata_write", dev, lba, n); return -1; }
         const uint16_t *ptr = (const uint16_t *)in;
         for (uint32_t s = 0; s < n; s++) {

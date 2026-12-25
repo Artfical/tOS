@@ -669,6 +669,7 @@ static int tfsk_link(tfsk_t *fs, uint32_t dir_ino, const char *name, uint32_t in
     dir.atime = dir.mtime = tfsk_time();
     if (tfsk_inode_write(fs, dir_ino, &dir) < 0 && at == was) return -1;      /* (at the end: the folder is not longer, so the entry is not in it) */
 
+    if (fs->sb_pending) { sb_sync(fs); fs->sb_pending = 0; }     /* (the folder may have got a block) */
     return 0;
 }
 

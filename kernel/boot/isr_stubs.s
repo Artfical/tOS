@@ -33,8 +33,8 @@
     cld
 .endm
 
-/* fs is not reloaded: a 64-bit program's thread pointer is the FS base, which the scheduler keeps
- * per task, and loading a selector could clear it. gs is reloaded only when it holds a selector (32-bit programs' TLS lives
+/* fs is not reloaded here: a 64-bit program's thread pointer is the FS base, which loading a selector would clear. The scheduler puts back
+ * both (the selector, for Wine's 32-bit programs, or the base) when another task had the processor. gs is reloaded only when it holds a selector (32-bit programs' TLS lives
  * there): a 64-bit program's gs is 0 and its GS base (Wine keeps the TEB there) is kept per task by the scheduler like FS,
  * and loading even a null selector would clear it. */
 .macro RESTORE_REGS
@@ -209,10 +209,10 @@ timer_irq_stub:
 syscall_entry64:
     movq %rsp, syscall_user_rsp(%rip)
     movq tss+4(%rip), %rsp
-    pushq $0x23
+    pushq $0x2B
     pushq syscall_user_rsp(%rip)
     pushq %r11
-    pushq $0x2B
+    pushq $0x33
     pushq %rcx
     pushq $0
     pushq $0x81

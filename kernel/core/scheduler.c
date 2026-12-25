@@ -72,7 +72,6 @@ void scheduler_init(void)
     idle_task = &tasks[0];
     idle_task->pid = 0;
     idle_task->thread_group = 0;
-    idle_task->tls_gdt_entry = -1;
     idle_task->in_use = 1;
     idle_task->state = TASK_STATE_READY;
     fpu_state_init(idle_task->fpu_state);
@@ -85,7 +84,6 @@ void scheduler_init(void)
     fpu_state_init(main_task->fpu_state);
     main_task->pid = 1;
     main_task->thread_group = 1;
-    main_task->tls_gdt_entry = -1;
     main_task->in_use = 1;
     main_task->state = TASK_STATE_RUNNING;
     asm volatile("mov %%rsp, %0" : "=r"(main_task->esp));
@@ -128,7 +126,6 @@ static int task_spawn_internal(void (*entry)(void), const char *name, void *proc
     t->pid = next_pid++;
     t->start_ms = debugmon_uptime_ms64();
     t->thread_group = t->pid;
-    t->tls_gdt_entry = -1;
     t->in_use = 1;
     t->state = TASK_STATE_READY;
     if (current) { t->uid = current->uid; t->gid = current->gid; }   /* children run as their parent */
@@ -171,8 +168,7 @@ int task_spawn_proc(void (*entry)(void), const char *name, void *proc, uint64_t 
 
 int task_spawn_user_thread(const registers_t *regs, uint64_t child_stack,
                            void *proc, uint64_t *pgdir, uint32_t thread_group,
-                           int tls_gdt_entry, uint32_t tls_base, uint32_t tls_limit,
-                           uint32_t tls_flags, uint64_t clear_tid)
+                           uint64_t clear_tid)
 {
     if (!regs || !proc || !pgdir || !thread_group) return -1;
     if (!child_stack) child_stack = regs->useresp;
@@ -192,10 +188,7 @@ int task_spawn_user_thread(const registers_t *regs, uint64_t child_stack,
     t->start_ms = debugmon_uptime_ms64();
     t->thread_group = thread_group;
     t->clear_tid = clear_tid;
-    t->tls_gdt_entry = tls_gdt_entry;
-    t->tls_base = tls_base;
-    t->tls_limit = tls_limit;
-    t->tls_flags = tls_flags;
+    if (current) { memcpy(t->tls, current->tls, sizeof(t->tls)); memcpy(t->tls_desc, current->tls_desc, sizeof(t->tls_desc)); }
     t->sig_blocked = current ? current->sig_blocked : 0;
     t->fs_base = current ? current->fs_base : 0;
     t->gs_base = current ? current->gs_base : 0;
@@ -215,7 +208,6 @@ int task_spawn_user_thread(const registers_t *regs, uint64_t child_stack,
     if (current) memcpy(t->fpu_state, current->fpu_state, sizeof(t->fpu_state));
     else fpu_state_init(t->fpu_state);
 
-    uint16_t gs = tls_gdt_entry >= 0 ? (uint16_t)((tls_gdt_entry << 3) | 3) : (uint16_t)regs->gs;
     /* back to user mode at the instruction after the syscall, on the child's stack; the syscall's
      * return register is zero in the child, the other registers are the parent's (clone) */
     registers_t *f = initial_frame(t);
@@ -223,7 +215,6 @@ int task_spawn_user_thread(const registers_t *regs, uint64_t child_stack,
     f->rax = 0;
     f->rsp = child_stack;
     f->rflags = (regs->rflags | 0x202u) & ~(0x3000ull | 0x4000ull | 0x20000ull);
-    f->gs = gs;
     strncpy(t->name, "elf-thread", sizeof(t->name) - 1);
 
     task_t *last = current;
@@ -235,7 +226,7 @@ int task_spawn_user_thread(const registers_t *regs, uint64_t child_stack,
 }
 
 int task_spawn_fork(const registers_t *regs, const uint8_t *fpu, void *proc, uint64_t *pgdir,
-                    uint64_t child_stack, int tls_gdt_entry)
+                    uint64_t child_stack)
 {
     if (!regs || !proc || !pgdir || !current) return -1;
     int slot = find_free_slot();
@@ -254,10 +245,8 @@ int task_spawn_fork(const registers_t *regs, const uint8_t *fpu, void *proc, uin
     t->gs_base = current->gs_base;
     t->sig_tpending = 0;
     t->sig_blocked = current->sig_blocked;
-    t->tls_gdt_entry = tls_gdt_entry;
-    t->tls_base = current->tls_base;
-    t->tls_limit = current->tls_limit;
-    t->tls_flags = current->tls_flags;
+    memcpy(t->tls, current->tls, sizeof(t->tls));
+    memcpy(t->tls_desc, current->tls_desc, sizeof(t->tls_desc));
     t->in_use = 1;
     t->state = TASK_STATE_READY;
     t->kernel_stack = malloc(KERNEL_STACK_SZ);
@@ -273,7 +262,6 @@ int task_spawn_fork(const registers_t *regs, const uint8_t *fpu, void *proc, uin
     f->rax = 0;
     if (child_stack) f->rsp = child_stack;
     f->rflags = (regs->rflags | 0x202u) & ~(0x3000ull | 0x4000ull | 0x20000ull);
-    if (tls_gdt_entry >= 0) f->gs = (uint16_t)((tls_gdt_entry << 3) | 3);
     strncpy(t->name, current->name, sizeof(t->name) - 1);
 
     task_t *last = current;
@@ -311,10 +299,6 @@ int task_kill_group(uint32_t thread_group, task_t *except)
             t->state == TASK_STATE_ZOMBIE) continue;
         unlink_task(t);
         t->state = TASK_STATE_ZOMBIE;
-        if (t->tls_gdt_entry >= 0) {
-            gdt_tls_release(t->tls_gdt_entry);
-            t->tls_gdt_entry = -1;
-        }
         killed++;
     }
     return killed;
@@ -491,6 +475,7 @@ uint64_t timer_handler(uint64_t esp)
         if (++n > MAX_TASKS) { next = idle_task; break; }
     }
 
+    task_t *before = current;
     current = next;
     current->state = TASK_STATE_RUNNING;
     /* each user process runs in its own address space; kernel tasks run in the kernel's (all of them see
@@ -508,8 +493,18 @@ uint64_t timer_handler(uint64_t esp)
         registers_t *uf = (registers_t *)(uintptr_t)current->esp;
         if (pp->tracer && pp->pt_async_mask && (uf->cs & 3) == 3) uf->rflags |= 0x100ull;
     }
-    /* FS base: a 64-bit program's thread pointer */
-    {
+    /* The thread's own segments, then FS: the selector it had (Wine's 32-bit code), or none and the thread pointer of 64-bit code in the base. A
+     * GS selector is loaded on the way back to the program (RESTORE_REGS), and only if another one is in place: so none is left here. */
+    if (current != before) {
+        gdt_tls_load(current->tls_desc);
+        uint32_t sel = (uint32_t)((registers_t *)(uintptr_t)current->esp)->fs & 0xFFFFu, slot = (sel >> 3) - GDT_TLS_FIRST;
+        if (sel && (slot >= GDT_TLS_SLOTS ? sel != GDT_USER_DS : !(current->tls_desc[slot] >> 47 & 1))) sel = 0;       /* (one that is not there would fault) */
+        asm volatile("movl %0, %%fs; movl %1, %%gs" : : "r"(sel), "r"(0));
+        if (sel) {
+            uint64_t gs = current->gs_base;
+            asm volatile("wrmsr" : : "c"(0xC0000101u), "a"((uint32_t)gs), "d"((uint32_t)(gs >> 32)));
+            return current->esp;
+        }
         uint64_t fs = current->fs_base, gs = current->gs_base;
         asm volatile("wrmsr" : : "c"(0xC0000100u), "a"((uint32_t)fs), "d"((uint32_t)(fs >> 32)));
         asm volatile("wrmsr" : : "c"(0xC0000101u), "a"((uint32_t)gs), "d"((uint32_t)(gs >> 32)));
@@ -532,10 +527,6 @@ static void unlink_task(task_t *t)
 void task_exit(void)
 {
     asm volatile("cli");                 /* the task list and this task's state change together: the timer must not look in between */
-    if (current && current->tls_gdt_entry >= 0) {
-        gdt_tls_release(current->tls_gdt_entry);
-        current->tls_gdt_entry = -1;
-    }
     unlink_task(current);
     current->no_preempt = 0;             /* (it may have ended inside such a stretch: a bad address given to read()) */
     current->state = TASK_STATE_ZOMBIE;
@@ -581,10 +572,6 @@ int task_kill(uint32_t pid)
         if (tasks[i].in_use && tasks[i].pid == pid && tasks[i].state != TASK_STATE_ZOMBIE) {
             unlink_task(&tasks[i]);
             tasks[i].state = TASK_STATE_ZOMBIE;
-            if (tasks[i].tls_gdt_entry >= 0) {
-                gdt_tls_release(tasks[i].tls_gdt_entry);
-                tasks[i].tls_gdt_entry = -1;
-            }
             return 0;
         }
     }

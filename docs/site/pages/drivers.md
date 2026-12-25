@@ -20,7 +20,7 @@ virtio-net, vmxnet3, Intel E1000 and E1000e (82574L), RTL8139, PCnet and NE2000,
 
 ## Disks
 
-AHCI, ATA, NVMe, SCSI (LSI Logic SAS and parallel, VMware Paravirtual; the parallel one has not been tried yet), USB storage, and a RAM disk. File systems are listed on [Files, disks and users](filesystems).
+AHCI, ATA (with DMA since 0.9.187), NVMe, SCSI (LSI Logic SAS and parallel, VMware Paravirtual; the parallel one has not been tried yet), USB storage, and a RAM disk. File systems are listed on [Files, disks and users](filesystems).
 
 ## USB
 

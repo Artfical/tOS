@@ -2,6 +2,7 @@
  * linker a program names in PT_INTERP) and the syscall instruction's numbers. Most calls go to
  * the same code 32-bit programs use (syscall.c, i386 numbering) when the structures they pass
  * look the same; the rest (stat, iovec, msghdr, timeval, sigaction, clone...) are here. */
+#include "gdt.h"
 #include "linux_abi.h"
 #include "syscall.h"
 #include "proc.h"
@@ -67,8 +68,8 @@ extern void syscall_entry64(void);
 void linux64_init(void)
 {
     wrmsr(MSR_EFER, rdmsr(MSR_EFER) | 1u);                     /* SCE: the syscall instruction */
-    /* kernel CS 0x08 (SS 0x10); sysret's base 0x18: CS 0x2B, SS 0x23 */
-    wrmsr(MSR_STAR, (0x18ull << 48) | (0x08ull << 32));
+    /* kernel CS 0x08 (SS 0x10); sysret's base 0x23: CS 0x33, SS 0x2B */
+    wrmsr(MSR_STAR, (0x23ull << 48) | (0x08ull << 32));
     wrmsr(MSR_LSTAR, (uint64_t)(uintptr_t)syscall_entry64);
     wrmsr(MSR_FMASK, 0x47700u);                                 /* IF, TF, DF, AC, NT off on entry */
 }
@@ -1440,6 +1441,7 @@ static uint64_t sys_arch_prctl(uint32_t code, uint64_t addr)
         case 0x1002:                                                       /* ARCH_SET_FS */
             if (addr >= PAGING_USER_END) return (uint64_t)-EPERM;
             t->fs_base = addr;
+            asm volatile("movl %0, %%fs" : : "r"(0));                        /* (Wine's 32-bit code has a selector in it) */
             wrmsr(MSR_FS, addr);
             return 0;
         case 0x1003:                                                       /* ARCH_GET_FS */
@@ -1583,7 +1585,7 @@ static void deliver_signal(registers_t *r)
     m->rdi = r->rdi; m->rsi = r->rsi; m->rbp = r->rbp; m->rbx = r->rbx;
     m->rdx = r->rdx; m->rax = r->rax; m->rcx = r->rcx; m->rsp = r->rsp;
     m->rip = r->rip; m->eflags = r->rflags;
-    m->cs = 0x2B; m->ss = 0x23;
+    m->cs = (uint16_t)r->cs; m->ss = (uint16_t)r->ss;           /* (0x23: it was in 32-bit code) */
     m->fpstate = fp;
     uc.sigmask = t->has_saved_sigmask ? t->saved_sigmask : t->sig_blocked;       /* after rt_sigsuspend: the mask from before it */
     uint8_t info[128];
@@ -1602,6 +1604,7 @@ static void deliver_signal(registers_t *r)
     if (!(p->sig_flags[sig] & SA_NODEFER)) t->sig_blocked |= SIGBIT(sig);
     if (p->sig_flags[sig] & SA_RESETHAND) { p->sig_handler[sig] = 0; p->sig_flags[sig] = 0; }
     t->sig_blocked &= ~(SIGBIT(9) | SIGBIT(19));
+    r->cs = GDT_USER64_CS; r->ss = GDT_USER_DS;
     r->rsp = frame;
     r->rip = handler;
     r->rdi = (uint64_t)sig;
@@ -1693,7 +1696,7 @@ int linux64_fault_signal(registers_t *r, int vector, uint64_t cr2, uint64_t err)
     m->rdi = r->rdi; m->rsi = r->rsi; m->rbp = r->rbp; m->rbx = r->rbx;
     m->rdx = r->rdx; m->rax = r->rax; m->rcx = r->rcx; m->rsp = r->rsp;
     m->rip = r->rip; m->eflags = r->rflags;
-    m->cs = 0x2B; m->ss = 0x23;
+    m->cs = (uint16_t)r->cs; m->ss = (uint16_t)r->ss;           /* (0x23: it was in 32-bit code) */
     m->err = err; m->trapno = (uint64_t)vector; m->cr2 = cr2;
     m->fpstate = fp;
     uc.sigmask = t->sig_blocked;
@@ -1711,6 +1714,7 @@ int linux64_fault_signal(registers_t *r, int vector, uint64_t cr2, uint64_t err)
     if (!(p->sig_flags[sig] & SA_NODEFER)) t->sig_blocked |= SIGBIT(sig);
     if (p->sig_flags[sig] & SA_RESETHAND) { p->sig_handler[sig] = 0; p->sig_flags[sig] = 0; }
     t->sig_blocked &= ~(SIGBIT(9) | SIGBIT(19));
+    r->cs = GDT_USER64_CS; r->ss = GDT_USER_DS;
     r->rsp = frame;
     r->rip = handler;
     r->rdi = (uint64_t)sig;
@@ -1736,6 +1740,9 @@ static uint64_t sys_rt_sigreturn(registers_t *r)
     r->r12 = m->r12; r->r13 = m->r13; r->r14 = m->r14; r->r15 = m->r15;
     r->rdi = m->rdi; r->rsi = m->rsi; r->rbp = m->rbp; r->rbx = m->rbx;
     r->rdx = m->rdx; r->rcx = m->rcx; r->rsp = m->rsp; r->rip = m->rip;
+    r->cs = m->cs == GDT_USER32_CS ? GDT_USER32_CS : GDT_USER64_CS;
+    r->ss = GDT_USER_DS;
+    if (r->cs == GDT_USER32_CS) { r->rip &= 0xFFFFFFFFu; r->rsp &= 0xFFFFFFFFu; }
     /* the flags a program may change (CF PF AF ZF SF TF DF OF AC), interrupts stay on */
     r->rflags = (r->rflags & ~0x40DD5ull) | (m->eflags & 0x40DD5ull) | 0x200ull;
     if (m->fpstate && lx_user_range_ok(m->fpstate, 512)) {

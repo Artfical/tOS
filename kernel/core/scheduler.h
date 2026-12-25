@@ -37,8 +37,8 @@ typedef struct task {
     uint64_t futex_deadline_ms;
     uint32_t futex_waiting;
     int32_t futex_result;
-    int tls_gdt_entry;
-    uint32_t tls_base, tls_limit, tls_flags;
+    struct { uint32_t base, limit, flags; } tls[3];          /* set_thread_area: 32-bit code's segments, as asked for */
+    uint64_t tls_desc[3];                                    /* and as the processor wants them (0 = none) */
     struct task *next;
     uint8_t *kernel_stack;
     char name[TASK_NAME_MAX];
@@ -59,12 +59,11 @@ int  task_spawn(void (*entry)(void), const char *name);
 int  task_spawn_proc(void (*entry)(void), const char *name, void *proc, uint64_t *pgdir, uint32_t uid, uint32_t gid);   /* uid/gid 0xFFFFFFFF = the spawner's */
 int  task_spawn_user_thread(const registers_t *parent_regs, uint64_t child_stack,
                             void *proc, uint64_t *pgdir, uint32_t thread_group,
-                            int tls_gdt_entry, uint32_t tls_base, uint32_t tls_limit,
-                            uint32_t tls_flags, uint64_t clear_tid);
+                            uint64_t clear_tid);
 /* fork: a new process's first thread, returning from the same system call with 0 in its own
  * address space; `fpu` is the caller's FPU/SSE state at the call */
 int  task_spawn_fork(const registers_t *parent_regs, const uint8_t *fpu, void *proc, uint64_t *pgdir,
-                     uint64_t child_stack, int tls_gdt_entry);
+                     uint64_t child_stack);
 int  task_kill_group(uint32_t thread_group, task_t *except);
 int task_group_tids(uint32_t thread_group, uint32_t *out, int max);
 uint32_t task_group_count(uint32_t thread_group);       /* the program's threads that have not ended */

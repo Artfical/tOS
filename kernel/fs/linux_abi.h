@@ -48,7 +48,6 @@ void lx_mem_usage(void *proc, uint64_t *size_kb, uint64_t *rss_kb);     /* a pro
 int lx_maps_text(void *proc, char *buf, int cap);     /* /proc/PID/maps */
 int lx_fault_in(void *proc, uint64_t addr, int write);   /* a 64-bit program's page that is not there yet: bring it in (0: no such memory) */
 uint32_t lx_waitid(int idtype, int id, uint64_t info, uint32_t options);
-int lx_tls_clone(uint32_t base, uint32_t limit, uint32_t flags);
 int lx_clock_now(uint32_t clock_id, int64_t *sec, int32_t *nsec);
 void linux64_prefault(uint64_t addr, uint64_t len, int write);
 int linux64_is_elf64(const char *path);

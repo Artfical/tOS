@@ -167,8 +167,7 @@ static void get_regs(proc_t *p, user_regs_t *u)
     else if (p->pt_in_syscall == 2) { u->rax = r->rax; u->orig_rax = (uint64_t)(int64_t)p->pt_syscall_nr; }
     else { u->rax = r->rax; u->orig_rax = (uint64_t)-1; }
     u->rip = r->rip; u->eflags = r->rflags; u->rsp = r->rsp;
-    u->cs = (r->cs & 0xFFF8u) == 0x28u ? 0x33 : r->cs;        /* the selectors of Linux: a debugger tells 64-bit from 32-bit by CS (0x33) */
-    u->ss = (r->ss & 0xFFF8u) == 0x20u ? 0x2B : r->ss;
+    u->cs = r->cs; u->ss = r->ss;                             /* (a debugger tells 64-bit from 32-bit by CS: 0x33, 0x23) */
     u->fs_base = t ? t->fs_base : 0;
     u->ds = r->ds; u->es = r->es; u->fs = r->fs; u->gs = r->gs;
 }
@@ -400,7 +399,7 @@ void ptrace_exec_stop(proc_t *p, uint64_t *entry, uint64_t *sp)
 {
     registers_t f;
     memset(&f, 0, sizeof(f));
-    f.rip = *entry; f.rsp = *sp; f.cs = 0x2B; f.ss = 0x23; f.rflags = 0x202; f.int_no = 0x81;
+    f.rip = *entry; f.rsp = *sp; f.cs = 0x33; f.ss = 0x2B; f.rflags = 0x202; f.int_no = 0x81;
     /* as on Linux: with the exec event option the event comes first, then the end of the execve call (when tracing
      * system calls); without it the end of the call, then the SIGTRAP every successful exec sends */
     if (p->pt_options & OPT_EXEC) {

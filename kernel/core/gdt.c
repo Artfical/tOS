@@ -1,12 +1,10 @@
 #include "gdt.h"
+#include "string.h"
 
-/* 0x08 kernel code (64-bit), 0x10 kernel data, 0x1B user code (32-bit programs, compatibility
- * mode), 0x23 user data, 0x2B user code (64-bit programs) -- the order syscall/sysret expect --
- * then the TSS (two entries in long mode) and the TLS entries 32-bit programs ask for. */
-#define GDT_TSS        6
-#define GDT_TLS_FIRST  8
-#define GDT_TLS_SLOTS 16
-#define GDT_KCODE32   (GDT_TLS_FIRST + GDT_TLS_SLOTS)    /* 0xC0: kexec leaves long mode through it */
+/* 0x08 kernel code (64-bit), 0x10 kernel data, 0x23 user code (32-bit, compatibility mode), 0x2B user data, 0x33 user code (64-bit),
+ * then the TSS (two entries in long mode) and the three TLS entries, which the scheduler fills in for the thread that runs. */
+#define GDT_TSS        8
+#define GDT_KCODE32   24        /* 0xC0: kexec leaves long mode through it */
 
 struct gdt_entry {
     uint16_t limit_low;
@@ -24,7 +22,6 @@ struct gdt_ptr {
 
 static struct gdt_entry gdt_entries[GDT_KCODE32 + 1];
 static struct gdt_ptr gdt_ptr;
-static uint32_t gdt_tls_used;
 
 static void gdt_set_gate(int num, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran)
 {
@@ -37,18 +34,6 @@ static void gdt_set_gate(int num, uint32_t base, uint32_t limit, uint8_t access,
     gdt_entries[num].access = access;
 }
 
-static uint64_t irq_save(void)
-{
-    uint64_t flags;
-    asm volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
-    return flags;
-}
-
-static void irq_restore(uint64_t flags)
-{
-    asm volatile("pushq %0; popfq" : : "r"(flags) : "memory", "cc");
-}
-
 void gdt_set_tss(uint64_t tss_addr, uint32_t size)
 {
     gdt_set_gate(GDT_TSS, (uint32_t)tss_addr, size - 1, 0x89, 0x00);
@@ -59,62 +44,29 @@ void gdt_set_tss(uint64_t tss_addr, uint32_t size)
     asm volatile("ltr %%ax" : : "a"(GDT_TSS << 3));
 }
 
-int gdt_tls_alloc(int requested_entry)
+uint64_t gdt_descriptor(uint32_t base, uint32_t limit, uint8_t access, uint8_t granularity)
 {
-    int result = -1;
-    uint64_t flags = irq_save();
-    if (requested_entry >= GDT_TLS_FIRST &&
-        requested_entry < GDT_TLS_FIRST + GDT_TLS_SLOTS) {
-        uint32_t bit = 1u << (requested_entry - GDT_TLS_FIRST);
-        if (!(gdt_tls_used & bit)) {
-            gdt_tls_used |= bit;
-            result = requested_entry;
-        }
-    } else if (requested_entry < 0) {
-        for (int i = 0; i < GDT_TLS_SLOTS; i++) {
-            uint32_t bit = 1u << i;
-            if (gdt_tls_used & bit) continue;
-            gdt_tls_used |= bit;
-            result = GDT_TLS_FIRST + i;
-            break;
-        }
-    }
-    irq_restore(flags);
-    return result;
+    return (uint64_t)(limit & 0xFFFF) | (uint64_t)(base & 0xFFFFFF) << 16 | (uint64_t)access << 40 |
+           (uint64_t)((limit >> 16 & 0x0F) | (granularity & 0xF0)) << 48 | (uint64_t)(base >> 24) << 56;
 }
 
-void gdt_tls_release(int entry)
+void gdt_tls_load(const uint64_t desc[GDT_TLS_SLOTS])
 {
-    if (entry < GDT_TLS_FIRST || entry >= GDT_TLS_FIRST + GDT_TLS_SLOTS) return;
-    uint64_t flags = irq_save();
-    gdt_tls_used &= ~(1u << (entry - GDT_TLS_FIRST));
-    gdt_set_gate(entry, 0, 0, 0, 0);
-    irq_restore(flags);
-}
-
-int gdt_tls_set(int entry, uint32_t base, uint32_t limit,
-                uint8_t access, uint8_t granularity)
-{
-    if (entry < GDT_TLS_FIRST || entry >= GDT_TLS_FIRST + GDT_TLS_SLOTS ||
-        !(gdt_tls_used & (1u << (entry - GDT_TLS_FIRST)))) return -1;
-    uint64_t flags = irq_save();
-    gdt_set_gate(entry, base, limit, access, granularity);
-    irq_restore(flags);
-    return 0;
+    memcpy(&gdt_entries[GDT_TLS_FIRST], desc, GDT_TLS_SLOTS * 8);
 }
 
 void gdt_init(void)
 {
-    gdt_tls_used = 0;
+    memset(gdt_entries, 0, sizeof(gdt_entries));
     gdt_ptr.limit = sizeof(gdt_entries) - 1;
     gdt_ptr.base = (uint64_t)&gdt_entries;
 
     gdt_set_gate(0, 0, 0, 0, 0);
     gdt_set_gate(1, 0, 0xFFFFF, 0x9A, 0xA0);     /* kernel code, 64-bit (L) */
     gdt_set_gate(2, 0, 0xFFFFF, 0x92, 0xC0);     /* kernel data */
-    gdt_set_gate(3, 0, 0xFFFFF, 0xFA, 0xC0);     /* user code, 32-bit */
-    gdt_set_gate(4, 0, 0xFFFFF, 0xF2, 0xC0);     /* user data */
-    gdt_set_gate(5, 0, 0xFFFFF, 0xFA, 0xA0);     /* user code, 64-bit */
+    gdt_set_gate(4, 0, 0xFFFFF, 0xFA, 0xC0);     /* user code, 32-bit */
+    gdt_set_gate(5, 0, 0xFFFFF, 0xF2, 0xC0);     /* user data */
+    gdt_set_gate(6, 0, 0xFFFFF, 0xFA, 0xA0);     /* user code, 64-bit */
     gdt_set_gate(GDT_TSS, 0, 0, 0, 0);
     gdt_set_gate(GDT_TSS + 1, 0, 0, 0, 0);
     gdt_set_gate(GDT_KCODE32, 0, 0xFFFFF, 0x9A, 0xC0);   /* kernel code, 32-bit */
