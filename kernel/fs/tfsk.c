@@ -1042,6 +1042,17 @@ static int tfsk_vfs_setattr(tfsk_t *fs, const char *path, uint32_t mode, uint32_
 }
 
 /* is there a tFS on this device? reads the superblock and changes nothing */
+int tfsk_file_blocks(tfsk_t *fs, const char *path, uint32_t *blocks, uint32_t n)
+{
+    uint32_t ino;
+    tfsk_inode_t in;
+    if (!fs->mounted || tfsk_walk(fs, path, &ino) != 0 || tfsk_inode_read(fs, ino, &in) != 0) return -1;
+    if (((uint64_t)in.size + TFSK_BLOCK_SIZE - 1) / TFSK_BLOCK_SIZE != n) return -1;
+    if (in.size <= TFSK_INLINE_MAX) return -1;               /* (kept in the inode itself) */
+    for (uint32_t i = 0; i < n; i++) if (resolve_block_ptr(fs, &in, i, &blocks[i], 0) != 0 || !blocks[i]) return -1;
+    return 0;
+}
+
 int tfsk_probe(ata_device_t *dev)
 {
     static tfsk_superblock_t sb;

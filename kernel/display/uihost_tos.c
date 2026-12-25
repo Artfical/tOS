@@ -343,6 +343,7 @@ int uihost_eject(const char *path) { return volumes_eject(path); }
 #include "blockdev.h"
 #include "diskops.h"
 #include "tfsk.h"
+#include "diskboot.h"
 
 int uihost_disks(uihost_disk_t *out, int max)
 {
@@ -557,6 +558,7 @@ void uihost_update_check(void) { if (wm_gfx_session() == 0) update_check_async()
 void uihost_update_download(void) { if (wm_gfx_session() == 0) update_download_async(); }
 void uihost_update_restart(void) { if (update_ready()) uihost_restart(); }
 unsigned uihost_build(void) { return tos_build; }
+int uihost_starts_alone(void) { return diskboot_build() > 0; }
 const char *uihost_version(void) { return TOS_VERSION; }
 
 /* ---- App Store ---- */

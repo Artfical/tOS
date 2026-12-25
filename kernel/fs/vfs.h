@@ -100,4 +100,6 @@ int  vfs_path_has_mount(const char *path);
 int  vfs_rmdir_root(const char *path);            /* rmdir of an empty folder of the root file system (through bind mounts too) */
 int  vfs_get_mounts(char out[][VFS_NAME_LEN], int max);
 
+int vfs_fs_call(const char *mount_point, int (*fn)(void *ctx, void *arg), void *arg);
+
 #endif

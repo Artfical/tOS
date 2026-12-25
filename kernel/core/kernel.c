@@ -133,6 +133,9 @@ static void parse_multiboot2(uint32_t mb_info_addr, uint32_t *mem_upper, uint32_
     }
 }
 
+/* the kernel as a file, where the boot loader gave it as a second module: an installation puts it on the disk (update.c) */
+static uint32_t kernel_file_start, kernel_file_end;
+
 static void parse_multiboot1(uint32_t mb_info_addr, uint32_t *mem_upper, uint32_t *initrd_start, uint32_t *initrd_end)
 {
     uint32_t *info = (uint32_t *)P2V(mb_info_addr);
@@ -160,6 +163,7 @@ static void parse_multiboot1(uint32_t mb_info_addr, uint32_t *mem_upper, uint32_
             uint32_t *mod = (uint32_t *)P2V(mods_addr);
             *initrd_start = mod[0];
             *initrd_end = mod[1];
+            if (mods_count > 1) { kernel_file_start = mod[4]; kernel_file_end = mod[5]; }      /* the disc gives the kernel's file too */
         }
     }
 }
@@ -275,12 +279,14 @@ void kernel_main(uint32_t magic, uint32_t mb_info_addr)
     }
 
     if (mem_upper == 0) mem_upper = 32768;
-    memory_init(mem_upper, have_initrd ? initrd_end : 0);
+    if (kernel_file_end <= kernel_file_start) kernel_file_start = kernel_file_end = 0;
+    memory_init(mem_upper, !have_initrd ? kernel_file_end : kernel_file_end > initrd_end ? kernel_file_end : initrd_end);
     kexec_set_memory(640, mem_upper);
 
     paging_init();
     memory_high_init();
     if (have_initrd) bootsplash_set_initrd(initrd_start, initrd_end);
+    if (have_initrd && kernel_file_end) update_boot_files(P2V(kernel_file_start), kernel_file_end - kernel_file_start, P2V(initrd_start), initrd_end - initrd_start);
     bootsplash_paging_ready();
     bootsplash_progress(8);
     tss_init();

@@ -59,6 +59,8 @@ int  update_ready(void);                /* an update waits for the restart */
 /* boot: install a staged update (the boot screen shows it), then start the newest kernel on the disk */
 int  update_apply_at_boot(void);
 void update_boot_chain(void);
+void update_boot_files(const void *kernel, uint32_t klen, const void *initrd, uint32_t ilen);     /* the running system's files, from the boot loader */
+int  update_make_bootable(void);          /* the startup disk starts this build without the disc; 0 = it does */
 void update_session_ok(void);           /* the desktop is up: the kernel that booted works */
 
 /* tOS Recovery at the next start (the bootrec command); and at boot, whether it was asked for (once) */

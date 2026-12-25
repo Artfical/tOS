@@ -1,3 +1,4 @@
+#include "update.h"
 #include "installer.h"
 #include "terminal.h"
 #include "serial.h"
@@ -426,6 +427,8 @@ int installer_finish(ata_device_t *disk, const char *host, const char *user, con
         write_file(path, n);
         vfs_chown(path, u.uid, u.gid);
     }
-    say(progress, 100, "tOS is installed.");
+    say(progress, 92, "Making the disk start by itself\xE2\x80\xA6");
+    int alone = update_make_bootable() == 0;
+    say(progress, 100, alone ? "tOS is installed." : "tOS is installed. Leave the disc in: the disk does not start by itself.");
     return 0;
 }

@@ -216,6 +216,14 @@ static void fs_unlock(mount_t *m)
 
 /* The mount that serves `abs`, following bind mounts: abs is rewritten to the
  * path inside the real mount. */
+/* fn with the private data of the file system mounted at mount_point, and nobody else at work in it */
+int vfs_fs_call(const char *mount_point, int (*fn)(void *ctx, void *arg), void *arg)
+{
+    mount_t *m = find_mount(mount_point);
+    if (!m || !m->private_data) return -1;
+    return FS_CALL(m, fn(m->private_data, arg));
+}
+
 static mount_t *resolve_mount(char *abs)
 {
     for (int depth = 0; depth < 4; depth++) {

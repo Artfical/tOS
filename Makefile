@@ -224,6 +224,8 @@ KERNEL_OBJS = \
     kernel/core/update.o \
     kernel/core/kexec.o \
     kernel/core/kexec_tramp.o \
+    kernel/core/diskboot.o \
+    kernel/boot/diskboot_code.o \
     kernel/display/wm_gfx.o \
     kernel/display/wm_notify.o \
     kernel/display/bootsplash.o \
@@ -526,6 +528,14 @@ kernel/core/scheduler.o kernel/drivers/system/fpu.o: CFLAGS += -mgeneral-regs-on
 %.o: %.s
 	$(AS) $(ASFLAGS) $< -o $@
 
+# the boot code of an installed disk: 16-bit, at 0x7C00, embedded as it is
+kernel/boot/diskboot.bin: kernel/boot/diskboot.s
+	$(AS) --32 $< -o kernel/boot/diskboot.tmp.o
+	$(LD) -m elf_i386 -Ttext 0x7c00 --oformat binary kernel/boot/diskboot.tmp.o -o $@
+	rm -f kernel/boot/diskboot.tmp.o
+kernel/boot/diskboot_code.o: kernel/boot/diskboot_code.s kernel/boot/diskboot.bin
+	$(AS) $(ASFLAGS) $< -o $@
+
 kernel/audio/demo_song_embed.o: kernel/audio/demo_song_embed.s kernel/audio/demo_song.wav
 	$(AS) $(ASFLAGS) $< -o $@
 
@@ -608,7 +618,7 @@ FORCE:
 .PHONY: FORCE
 
 clean:
-	rm -f $(KERNEL_OBJS) $(TFIRE_PARTS) programs/elf32_hello.o programs/elf32_hello.elf kernel/tOS.elf initrd.tar tOS.iso
+	rm -f kernel/boot/diskboot.bin $(KERNEL_OBJS) $(TFIRE_PARTS) programs/elf32_hello.o programs/elf32_hello.elf kernel/tOS.elf initrd.tar tOS.iso
 	rm -rf linux-runtime
 	rm -rf iso
 	find kernel -name '*.d' -delete

@@ -14,6 +14,7 @@
 #include "imgload.h"
 #include "bootsplash.h"
 #include "kexec.h"
+#include "diskboot.h"
 
 #define HOST "update.artfical.com"
 #define STAGE "/mnt/system/update"
@@ -459,7 +460,8 @@ int update_apply_at_boot(void)
     uint8_t *k = read_file(STAGE "/tOS.elf", &kl), *in = read_file(STAGE "/initrd.tar", &il);
     int ok = b && k && in && sha_matches(k, kl, ksha) && sha_matches(in, il, isha);
     bootsplash_progress(74);
-    if (ok) {
+    if (ok && diskboot_build() == (int)b) klog_write("update: the disk starts that build already\n");       /* (its files stay where they are) */
+    else if (ok) {
         if (!vfs_exists(BOOTDIR)) vfs_mkdir(BOOTDIR, 0755);
         char d[64], p[96];
         build_dir(b, d);
@@ -527,6 +529,82 @@ void update_boot_chain(void)
     free(in);
 }
 
+/* ------------------------------------------------------------------ the disk starts by itself */
+
+/* the running system's own files, where the boot loader left them (the disc; not after a start from the disk) */
+static const uint8_t *own_kernel, *own_initrd;
+static uint32_t own_klen, own_ilen;
+
+void update_boot_files(const void *kernel, uint32_t klen, const void *initrd, uint32_t ilen)
+{
+    own_kernel = kernel; own_klen = klen;
+    own_initrd = initrd; own_ilen = ilen;
+}
+
+/* builds older than this one: it has proved itself, and nothing starts them any more */
+static void drop_older(void)
+{
+    static vfs_entry_t e[32];
+    int n = vfs_readdir(BOOTDIR, e, 32);
+    for (int i = 0; i < n; i++) {
+        if (!e[i].is_dir || e[i].name[0] < '0' || e[i].name[0] > '9' || num(e[i].name) >= tos_build) continue;
+        char p[96];
+        build_dir(num(e[i].name), p);
+        int l = (int)strlen(p);
+        strcpy(p + l, "/tOS.elf"); vfs_unlink(p);
+        strcpy(p + l, "/initrd.tar"); vfs_unlink(p);
+        p[l] = 0; vfs_unlink(p);
+    }
+}
+
+/* The startup disk is made to start this build without the disc. Its files are on the disk already when it came by Software Update; a system
+ * started from the disc puts its own there. 0 = it does now (or did before). */
+int update_make_bootable(void)
+{
+    int had = diskboot_build();
+    if (had < 0) return -1;
+    if (had == (int)tos_build) return 0;
+    char v[80], ksha[80] = "", isha[80] = "", d[64], pk[96], pi[96];
+    uint32_t cl, kl = 0, il = 0;
+    uint8_t *cur = read_file(BOOTDIR "/current", &cl);
+    unsigned b = cur ? num(field((char *)cur, "build", v, sizeof v) ? v : "0") : 0;
+    if (cur) { field((char *)cur, "kernel", ksha, sizeof ksha); field((char *)cur, "initrd", isha, sizeof isha); free(cur); }
+    if (b > tos_build) return -1;                            /* a newer one that did not start: this is the older one looking after it */
+    build_dir(tos_build, d);
+    strcpy(pk, d); strcat(pk, "/tOS.elf");
+    strcpy(pi, d); strcat(pi, "/initrd.tar");
+    if (b < tos_build) {
+        if (!own_kernel || !own_initrd) return -1;
+        if (!vfs_exists(BOOTDIR)) vfs_mkdir(BOOTDIR, 0755);
+        if (!vfs_exists(d)) vfs_mkdir(d, 0755);
+        if (write_file(pk, own_kernel, own_klen) != 0 || write_file(pi, own_initrd, own_ilen) != 0) return -1;
+        uint8_t h[32];
+        char m[220] = "build=", *bn = d + strlen(BOOTDIR "/");
+        strcat(m, bn);
+        sha256_hash(own_kernel, own_klen, h); hex(h, 32, ksha); strcat(m, "\nkernel="); strcat(m, ksha);
+        sha256_hash(own_initrd, own_ilen, h); hex(h, 32, isha); strcat(m, "\ninitrd="); strcat(m, isha); strcat(m, "\n");
+        if (write_file(BOOTDIR "/current", m, (uint32_t)strlen(m)) != 0) return -1;
+        write_file(BOOTDIR "/attempts", "0\n", 2);
+    }
+    uint8_t *k = read_file(pk, &kl), *in = read_file(pi, &il);
+    int r = -1;
+    if (k && in && sha_matches(k, kl, ksha) && sha_matches(in, il, isha)) r = diskboot_set(tos_build, pk + 4, k, kl, pi + 4, in, il);       /* (+ 4: without /mnt) */
+    if (k) free(k);
+    if (in) free(in);
+    if (r == 0) drop_older();
+    return r;
+}
+
+static void bootable_task(void)
+{
+    auth_saved_t saved;
+    auth_become(0, 0, &saved);
+    task_sleep(15000);                                       /* the person logs in first */
+    update_make_bootable();
+    auth_restore(&saved);
+    task_exit();
+}
+
 void update_session_ok(void)
 {
     if (vfs_exists(BOOTDIR "/attempts")) {
@@ -535,4 +613,6 @@ void update_session_ok(void)
         write_file(BOOTDIR "/attempts", "0\n", 2);
         auth_restore(&saved);
     }
+    static int once;
+    if (!once && vfs_exists("/mnt/system")) { once = 1; task_spawn(bootable_task, "bootdisk"); }
 }

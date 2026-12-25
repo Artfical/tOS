@@ -158,6 +158,7 @@ void uihost_update_check(void);
 void uihost_update_download(void);
 void uihost_update_restart(void);            /* restart and install */
 unsigned uihost_build(void);
+int uihost_starts_alone(void);          /* the startup disk starts tOS without the disc */
 const char *uihost_version(void);
 
 

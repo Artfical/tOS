@@ -368,7 +368,7 @@ static void page_install(rc_t *r, gfx_surface_t *s, int x, int y, int w, int h)
 {
     int done = !r->installing;
     title(s, x, y + 90, w, done ? (r->result == 0 ? "tOS is installed" : "The installation failed") : "Installing tOS",
-          done ? (r->result == 0 ? "Restart the computer to start tOS from the disk." : r->status) : "This takes a moment. Don't turn off the computer.");
+          done ? (r->result == 0 ? (uihost_starts_alone() ? "Restart the computer: tOS starts from the disk. You can take the disc out." : "Restart the computer. Leave the disc in: the disk does not start by itself.") : r->status) : "This takes a moment. Don't turn off the computer.");
     gfx_blit(s, gfx_image("rec_install"), x + w / 2 - 32, y + 190, 255);
     int bx = x + w / 2 - 180, by = y + 300;
     gfx_rrect(s, bx, by, 360, 8, 4, UI_LINE, 255);

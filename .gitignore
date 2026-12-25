@@ -9,3 +9,4 @@ tOS.img
 *.img
 lib/
 linux-runtime/
+kernel/boot/diskboot.bin
