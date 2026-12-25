@@ -37,11 +37,11 @@ More options you may want:
 1. Create a new machine, type **Other**, version **Other/Unknown (64-bit)**.
 2. Give it at least 1 GB of memory (2 GB recommended).
 3. Attach `tOS.iso` as the optical drive and start it.
-4. For sound, choose the **ICH AC97** audio controller in Settings, Audio. tOS finds it by itself.
+4. Any of the audio controllers in Settings, Audio works. tOS finds it by itself.
 
 ## VMware
 
-Create a 64-bit machine of type "Other", give it at least 1 GB of memory, attach `tOS.iso` as the CD/DVD, and start it. The desktop uses VMware's VBE display at 1280x720.
+Create a 64-bit machine of type "Other", give it at least 1 GB of memory, attach `tOS.iso` as the CD/DVD, and start it. The desktop uses VMware's VBE display at 1280x720. tOS has drivers for the disks (LSI Logic, LSI Logic SAS, Paravirtual SCSI, SATA, NVMe, IDE), network cards (E1000, E1000e, vmxnet3) and sound cards VMware offers; the machine has to start with a BIOS, not UEFI.
 
 ![tOS running in VMware](shot:vmware_desktop.png)
 
@@ -64,8 +64,8 @@ Replace `/dev/sdX` with your stick. Check the name with `lsblk` first: writing t
 | Boot | BIOS. The image is a bootable disc (GRUB); an installed disk starts by itself |
 | Display | A VBE framebuffer such as QEMU's `-vga std`, VirtualBox and VMware: 1280x720 by default, 1024x768 to 1920x1080 in Settings. Without one, tOS falls back to a text-mode desktop |
 | Input | PS/2 keyboard and mouse (virtual machines provide them) |
-| Network | virtio-net, Intel E1000, Realtek RTL8139, AMD PCnet or NE2000 |
-| Disk | Not needed to try tOS. An IDE, SATA or NVMe disk is needed to install it (before 0.9.183: IDE only) |
+| Network | virtio-net, vmxnet3, Intel E1000 or E1000e, Realtek RTL8139, AMD PCnet or NE2000 |
+| Disk | Not needed to try tOS. An IDE, SATA, NVMe or SCSI disk is needed to install it |
 
 ## Starting without the disc
 

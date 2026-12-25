@@ -27,7 +27,7 @@
 #define ATA_STATUS_BSY 0x80
 struct blockdev;
 typedef struct {
-    struct blockdev *via;   /* not an IDE disk: a SATA or NVMe one, read and written through the block layer */
+    struct blockdev *via;   /* not an IDE disk: a SATA, NVMe or SCSI one, read and written through the block layer */
     uint16_t io_base;
     uint16_t ctrl_base;
     int present;

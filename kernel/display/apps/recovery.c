@@ -402,7 +402,7 @@ static void load_disks(rc_t *r)
     r->nd = 0;
     /* tOS installs on an IDE, SATA or NVMe disk that is not the one it is running from */
     for (int i = 0; i < n && r->nd < 8; i++)
-        if (!all[i].removable && !all[i].startup && (!strncmp(all[i].dev, "ata", 3) || !strncmp(all[i].dev, "ahci", 4) || !strncmp(all[i].dev, "nvme", 4))) r->disks[r->nd++] = all[i];
+        if (!all[i].removable && !all[i].startup && (!strncmp(all[i].dev, "ata", 3) || !strncmp(all[i].dev, "ahci", 4) || !strncmp(all[i].dev, "nvme", 4) || !strncmp(all[i].dev, "scsi", 4))) r->disks[r->nd++] = all[i];
     r->disk = r->nd ? 0 : -1;
 }
 

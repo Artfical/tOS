@@ -4,13 +4,13 @@ icon: media
 ---
 ## Hardware
 
-tOS finds the sound hardware by itself. It tries the **Sound Blaster 16** first and falls back to the **ICH AC97** (the controller VirtualBox provides).
+tOS finds the sound hardware by itself. It knows the **Sound Blaster 16**, **AC97**, **HD Audio** (most PCs, VMware, VirtualBox) and the **Ensoniq AudioPCI** (ES1370 and ES1371, the older sound card of VMware).
 
 | Where | What to do |
 |---|---|
-| QEMU | Start with `-soundhw sb16` (or `make run-audio` from the source tree) |
-| VirtualBox | In the machine's Settings, Audio, choose **ICH AC97**. Nothing else is needed |
-| VMware | Use the machine's sound card setting; tOS looks for a supported one |
+| QEMU | Start with `-device AC97`, or `-device intel-hda -device hda-output` |
+| VirtualBox | Nothing: any of its three audio controllers works |
+| VMware | Nothing: both of its sound cards have a driver (tried with QEMU's versions of them, not yet in VMware itself) |
 
 `soundinfo` in the Terminal tells you which audio backend is active, or the vendor and device ID of a sound card that tOS does not support yet.
 
@@ -39,11 +39,11 @@ Open it from the Launcher, or with `open mediaplayer`.
 | **AAC** | AAC Low Complexity (ADTS) |
 | **M4A / MP4** | AAC Low Complexity inside an MP4 container. HE-AAC is not supported |
 
-Everything is played as 8-bit mono at 22050 Hz (the AC97 backend converts it to 16-bit stereo at 48 kHz for the hardware). The decoders were written for tOS.
+Everything is played as 8-bit mono at 22050 Hz (converted to 16-bit stereo at 48 kHz for every card but the Sound Blaster). The decoders were written for tOS.
 
 ## Tips
 
-- **No sound at all?** Check `soundinfo`. In QEMU you must start with `-soundhw sb16`; in VirtualBox the audio controller must be ICH AC97. `beep test` plays a click.
+- **No sound at all?** Check `soundinfo`. QEMU has no sound card unless you give it one, for example `-device AC97`. `beep test` plays a click.
 - **Playing a file from the Terminal:** `python`, then `import tos` and `tos.play("/path/song.mp3")`. See [MicroPython and T#](/tos/scripting).
 - **Putting music on tOS:** copy files to a USB stick, plug it in, and open them from `/Volumes/<label>` in Files, or download them with tFire into Downloads.
 

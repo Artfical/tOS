@@ -390,6 +390,13 @@ void kernel_main(uint32_t magic, uint32_t mb_info_addr)
         klog_write("[INFO] No NVMe controller found\n");
     }
 
+    int scsi_count = scsi_init();
+    if (scsi_count) {
+        terminal_writestring("[OK] SCSI initialized (");
+        terminal_putchar('0' + scsi_count);
+        terminal_writestring(" disks)\n");
+    }
+
     bootsplash_progress(55);
     static usb_msd_device_t usb_msd_instance;
     if (usb_msd_init(&usb_msd_instance) == 0) {

@@ -1,9 +1,8 @@
-#ifndef TOS_ES1370_H
-#define TOS_ES1370_H
+#ifndef ES1370_H
+#define ES1370_H
 
-#include <stdint.h>
-
+/* Ensoniq AudioPCI: ES1371/ES1373 (what VMware gives many machines) and ES1370 (QEMU). Playing only, through its second converter.
+ * Gives the card to pcmring; 0 = found */
 int es1370_init(void);
-void es1370_shutdown(void);
 
 #endif

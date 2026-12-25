@@ -71,8 +71,7 @@ Use `-vga std` in QEMU. The desktop needs a VBE framebuffer; without one, tOS fa
 
 ## No sound
 
-- QEMU: start with `-soundhw sb16`.
-- VirtualBox: choose the ICH AC97 audio controller.
+- QEMU: start with `-device AC97`.
 - `soundinfo` shows which backend is in use, and `beep test` plays a click.
 - `beep on` turns the system sounds on.
 

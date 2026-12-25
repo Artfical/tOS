@@ -12,6 +12,7 @@ static const char *bd_type_name(blockdev_type_t t)
     case BLOCKDEV_ATA:     return "ATA";
     case BLOCKDEV_AHCI:    return "AHCI";
     case BLOCKDEV_NVME:    return "NVMe";
+    case BLOCKDEV_SCSI:    return "SCSI";
     case BLOCKDEV_USB_MSD: return "USB-MSD";
     default:               return "?";
     }

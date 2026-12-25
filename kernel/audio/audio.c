@@ -2,6 +2,9 @@
 #include "audio.h"
 #include "sb16.h"
 #include "ich.h"
+#include "hda.h"
+#include "es1370.h"
+#include "pcmring.h"
 #include "io.h"
 #include "isr.h"
 #include "string.h"
@@ -9,7 +12,10 @@
 /* ── Backend selection ────────────────────────────────────────────────────── */
 #define BACKEND_NONE  0
 #define BACKEND_SB16  1
-#define BACKEND_ICH   2
+#define BACKEND_ICH   2                    /* these three play through pcmring */
+#define BACKEND_HDA   3
+#define BACKEND_ES    4
+#define ON_RING       (g_backend >= BACKEND_ICH)
 
 static int g_backend = BACKEND_NONE;
 
@@ -17,9 +23,6 @@ static int g_backend = BACKEND_NONE;
 static sb16_device_t g_sb;
 static volatile int  g_done = 1;
 static uint8_t dma_buf[AUDIO_DMA_SIZE] __attribute__((aligned(AUDIO_DMA_SIZE)));
-
-/* ── ICH AC97 state ───────────────────────────────────────────────────────── */
-static ich_dev_t g_ich;
 
 /* ── ISA DMA channel 1 (8-bit) programming ───────────────────────────────── */
 static void dma_ch1_start(uint32_t phys, uint32_t count)
@@ -51,6 +54,8 @@ static void sb16_irq5(registers_t *r)
 
 void audio_init(void)
 {
+    if (g_backend != BACKEND_NONE) return;               /* (asked again by every program with sound: what plays goes on) */
+
     /* Try SB16 first (QEMU -soundhw sb16) */
     g_sb.present = 0;
     if (sb16_init(&g_sb) == 0) {
@@ -60,14 +65,11 @@ void audio_init(void)
         return;
     }
 
-    /* Fallback: ICH AC97 (VirtualBox, QEMU -device AC97) */
-    if (ich_audio_init(&g_ich) == 0) {
-        g_backend = BACKEND_ICH;
-        audio_set_volume(80);
-        return;
-    }
-
-    g_backend = BACKEND_NONE;
+    /* AC97 (VirtualBox, QEMU -device AC97), HD Audio (VMware, VirtualBox, most PCs), the Ensoniq card of many VMware machines */
+    if (ich_audio_init() == 0) g_backend = BACKEND_ICH;
+    else if (hda_init() == 0) g_backend = BACKEND_HDA;
+    else if (es1370_init() == 0) g_backend = BACKEND_ES;
+    if (g_backend != BACKEND_NONE) audio_set_volume(80);
 }
 
 int audio_available(void)
@@ -79,6 +81,8 @@ const char *audio_backend_name(void)
 {
     if (g_backend == BACKEND_SB16) return "SB16";
     if (g_backend == BACKEND_ICH)  return "AC97";
+    if (g_backend == BACKEND_HDA)  return "HD Audio";
+    if (g_backend == BACKEND_ES)   return "Ensoniq AudioPCI";
     return "None";
 }
 
@@ -88,15 +92,15 @@ void audio_set_volume(uint8_t vol)
         uint8_t v = (uint8_t)(((uint32_t)vol * 15U) / 100U) & 0x0FU;
         outb((uint16_t)(g_sb.base + SB16_MIXER_ADDR), 0x22U);
         outb((uint16_t)(g_sb.base + SB16_MIXER_DATA), (uint8_t)((v << 4) | v));
-    } else if (g_backend == BACKEND_ICH) {
-        ich_audio_set_volume(&g_ich, vol);
+    } else if (ON_RING) {
+        pcm_volume(vol);
     }
 }
 
 int audio_busy(void)
 {
     if (g_backend == BACKEND_SB16) return !g_done;
-    if (g_backend == BACKEND_ICH)  return ich_audio_busy(&g_ich);
+    if (ON_RING) return pcm_busy();
     return 0;
 }
 
@@ -105,8 +109,8 @@ void audio_stop(void)
     if (g_backend == BACKEND_SB16) {
         sb16_write(&g_sb, SB16_CMD_STOP_8BIT);
         g_done = 1;
-    } else if (g_backend == BACKEND_ICH) {
-        ich_audio_stop(&g_ich);
+    } else if (ON_RING) {
+        pcm_stop();
     }
 }
 
@@ -126,21 +130,18 @@ int audio_submit(const uint8_t *pcm, uint32_t len)
         sb16_write(&g_sb, (uint8_t)((len - 1U) >> 8U));
         return 0;
     }
-    if (g_backend == BACKEND_ICH) {
-        return ich_audio_submit(&g_ich, pcm, len);
-    }
+    if (ON_RING) return pcm_submit(pcm, len);
     return -1;
 }
 
 int audio_stream_write(const int16_t *frames, uint32_t n)
 {
-    if (g_backend != BACKEND_ICH) return -1;
-    return ich_stream_write(&g_ich, frames, n);
+    return ON_RING ? pcm_write(frames, n) : -1;
 }
 
 void audio_stream_flush(void)
 {
-    if (g_backend == BACKEND_ICH) ich_stream_flush(&g_ich);
+    if (ON_RING) pcm_flush();
 }
 
-int audio_stream_available(void) { return g_backend == BACKEND_ICH; }
+int audio_stream_available(void) { return ON_RING; }

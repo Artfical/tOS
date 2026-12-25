@@ -77,6 +77,19 @@ int blockdev_register_nvme(nvme_device_t *dev)
     return 0;
 }
 
+int blockdev_register_scsi(scsi_disk_t *d)
+{
+    blockdev_t *bd = alloc_slot();
+    if (!bd) return -1;
+    bd->type = BLOCKDEV_SCSI;
+    set_name(bd, "scsi", last_slot);
+    bd->sector_size = d->sector_size;
+    bd->total_sectors = d->sectors;
+    bd->driver_data = d;
+    if (bd->sector_size == 512) ata_add_via(bd, bd->total_sectors, d->model);
+    return 0;
+}
+
 int blockdev_register_usb(usb_msd_device_t *dev)
 {
     blockdev_t *bd = alloc_slot();
@@ -216,6 +229,7 @@ int blockdev_flush(blockdev_t *bd)
     if (bd->type == BLOCKDEV_USB_MSD) return 0;
     bd_lock();
     int rc = bd->type == BLOCKDEV_AHCI ? ahci_flush((ahci_hba_t *)bd->driver_data, bd->port)
+           : bd->type == BLOCKDEV_SCSI ? scsi_flush((scsi_disk_t *)bd->driver_data)
            : bd->type == BLOCKDEV_NVME ? nvme_flush((nvme_device_t *)bd->driver_data) : ata_flush((ata_device_t *)bd->driver_data);
     bd_unlock();
     return rc;
@@ -275,6 +289,8 @@ static int raw_read_now(blockdev_t *bd, uint64_t lba, uint32_t count, void *buf)
         return ahci_read((ahci_hba_t *)bd->driver_data, bd->port, lba, (int)count, buf);
     case BLOCKDEV_NVME:
         return nvme_read((nvme_device_t *)bd->driver_data, lba, count, buf);
+    case BLOCKDEV_SCSI:
+        return scsi_rw((scsi_disk_t *)bd->driver_data, lba, count, buf, 0);
     case BLOCKDEV_USB_MSD:
         return usb_msd_read((usb_msd_device_t *)bd->driver_data, (uint32_t)lba, (uint8_t)count, buf);
     default:
@@ -291,6 +307,8 @@ static int raw_write_now(blockdev_t *bd, uint64_t lba, uint32_t count, const voi
         return ahci_write((ahci_hba_t *)bd->driver_data, bd->port, lba, (int)count, buf);
     case BLOCKDEV_NVME:
         return nvme_write((nvme_device_t *)bd->driver_data, lba, count, buf);
+    case BLOCKDEV_SCSI:
+        return scsi_rw((scsi_disk_t *)bd->driver_data, lba, count, (void *)(uintptr_t)buf, 1);
     case BLOCKDEV_USB_MSD:
         return usb_msd_write((usb_msd_device_t *)bd->driver_data, (uint32_t)lba, (uint8_t)count, buf);
     default:

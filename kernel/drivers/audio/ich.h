@@ -62,46 +62,14 @@
 /* Buffer Descriptor List entry – 8 bytes, packed */
 typedef struct __attribute__((packed)) {
     uint32_t addr;      /* physical address of PCM buffer */
-    uint16_t samples;   /* number of stereo sample-frames in this buffer */
+    uint16_t samples;   /* 16-bit samples in this buffer, two to a frame */
     uint16_t flags;     /* ICH_BDL_IOC | ICH_BDL_BUP */
 } ich_bdl_entry_t;
 
-/*
- * ICH AC97 uses a 32-entry circular BDL ring (VirtualBox/QEMU always use % 32).
- * We keep 4 actual PCM buffers (rotating: BDL[i] → pcm_buf[i%4]).
- * Memory: 32×8 = 256 bytes BDL + 4×36864 = 147456 bytes PCM = ~144 KB total.
- *
- * Resampled to 48000 Hz stereo 16-bit from 22050 Hz 8-bit mono:
- *   out_frames = 4096 * 48000 / 22050 ≈ 8921  → 9216 (safe margin)
- */
-#define ICH_BDL_ENTRIES   32   /* full ring — VirtualBox requires this */
-#define ICH_BUF_SLOTS      4   /* actual PCM buffer count (rotated) */
-#define ICH_BUF_SAMPLES   9216
-#define ICH_BUF_BYTES     (ICH_BUF_SAMPLES * 4)
+#define ICH_BDL_ENTRIES   32
 
-typedef struct {
-    int      present;
-    uint32_t nambar;
-    uint32_t nabmbar;
-    int      has_vra;
-    uint32_t rate;
-    uint8_t  volume;
-
-    ich_bdl_entry_t bdl[ICH_BDL_ENTRIES] __attribute__((aligned(8)));
-    int16_t  pcm_buf[ICH_BUF_SLOTS][ICH_BUF_SAMPLES * 2]; /* L,R interleaved */
-    int      next_lvi;  /* next BDL entry index to fill (advances mod 32) */
-    int      streaming; /* ich_stream_write has the DMA going */
-    uint32_t sfill;     /* frames waiting in the buffer being filled (not submitted yet) */
-} ich_dev_t;
-
-int  ich_audio_init(ich_dev_t *dev);
-void ich_audio_set_volume(ich_dev_t *dev, uint8_t vol_0_100);
-int  ich_audio_submit(ich_dev_t *dev, const uint8_t *pcm8_mono22, uint32_t n);
-int  ich_audio_busy(ich_dev_t *dev);
-void ich_audio_stop(ich_dev_t *dev);
-/* A stream of 16-bit stereo 48000 Hz frames (what a program playing sound gives, /dev/dsp): waits for room, returns 0 when all went in. flush pads what is waiting with silence and sends it. */
-int  ich_stream_write(ich_dev_t *dev, const int16_t *frames, uint32_t n);
-void ich_stream_flush(ich_dev_t *dev);
+/* finds the card and gives it to pcmring; 0 = found */
+int  ich_audio_init(void);
 
 /* Returns 1 and fills vendor_id/device_id with the first class 04:01
  * PCI audio device found that wasn't a recognized Intel AC97 ID (e.g.

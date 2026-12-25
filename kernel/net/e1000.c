@@ -6,6 +6,7 @@
 #include "paging.h"
 #include "string.h"
 #include "terminal.h"
+#include "debugmon.h"
 
 #define E1000_MAX_RX_DESC 4096      /* a burst of a 4 MB window fits while the program is busy */
 #define E1000_MIN_RX_DESC 64
@@ -46,6 +47,7 @@ static const uint16_t e1000_ids[][2] = {
     {0x8086, 0x1503}, {0x8086, 0x1521}, {0x8086, 0x1522},
     {0x8086, 0x1523}, {0x8086, 0x1524}, {0x8086, 0x1525},
     {0x8086, 0x1526}, {0x8086, 0x1527}, {0x8086, 0x150C}, /* 82583V */
+    {0x8086, 0x10D3}, {0x8086, 0x10F6},                   /* 82574L: "e1000e" in VMware */
 };
 
 #define E1000_CTRL     0x00000
@@ -53,6 +55,7 @@ static const uint16_t e1000_ids[][2] = {
 #define E1000_EECD     0x00010
 #define E1000_ICR      0x000C0
 #define E1000_IMS      0x000D0
+#define E1000_IMC      0x000D8
 #define E1000_RCTL     0x00100
 #define E1000_TCTL     0x00400
 #define E1000_TIPG     0x00410
@@ -164,6 +167,10 @@ int e1000_init(void)
     e1000_write(E1000_CTRL, e1000_read(E1000_CTRL) | E1000_CTRL_RST);
     int timeout = 0;
     while ((e1000_read(E1000_CTRL) & E1000_CTRL_RST) && timeout < 1000) timeout++;
+    uint64_t since = debugmon_uptime_ms64();
+    while (debugmon_uptime_ms64() - since < 10) asm volatile("pause");      /* it reads its address from its own memory */
+    e1000_write(E1000_IMC, 0xFFFFFFFF);
+    e1000_read(E1000_ICR);
 
     uint32_t mac_low = e1000_read(E1000_RA);
     uint32_t mac_high = e1000_read(E1000_RA + 4);

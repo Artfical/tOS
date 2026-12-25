@@ -25,6 +25,8 @@ The **Network** app and the **Network** pane in Settings show the same in a wind
 |---|---|
 | virtio-net | The fastest in virtual machines |
 | Intel E1000 | QEMU's `model=e1000`; also VirtualBox and VMware |
+| Intel E1000e (82574L) | VMware, QEMU's `model=e1000e` |
+| vmxnet3 | VMware's own |
 | Realtek RTL8139 | |
 | AMD PCnet (PCnet32, Am79C970A) | QEMU's default |
 | NE2000 (RTL8029) | |

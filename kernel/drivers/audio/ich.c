@@ -9,8 +9,7 @@
 
 #include "paging.h"
 #include "ich.h"
-#include "scheduler.h"
-#include "debugmon.h"
+#include "pcmring.h"
 #include "pci.h"
 #include "io.h"
 #include "string.h"
@@ -41,6 +40,7 @@ static void     bm16w(uint32_t b,uint8_t o, uint16_t v){ outw((uint16_t)(b+o),v)
 static uint32_t bm32r(uint32_t b, uint8_t o){ return inl ((uint16_t)(b+o)); }
 static void     bm32w(uint32_t b, uint8_t o, uint32_t v){ outl((uint16_t)(b+o),v); }
 
+static uint16_t bm16r(uint32_t b, uint8_t o){ return inw((uint16_t)(b+o)); }
 static uint16_t nam_r(uint32_t b, uint8_t r){ return inw((uint16_t)(b+r)); }
 static void     nam_w(uint32_t b, uint8_t r, uint16_t v){ outw((uint16_t)(b+r),v); }
 
@@ -59,9 +59,42 @@ static void pci_bm_enable(uint8_t bus, uint8_t dev, uint8_t fn)
 }
 
 /* ── Init ────────────────────────────────────────────────────────────────── */
-int ich_audio_init(ich_dev_t *dev)
+/* The ring of pcmring in 32 pieces, all of the list (VirtualBox and QEMU always go round 32). The card stops behind the last valid entry, so that
+ * one is always moved to just behind where it is: every look at the position does. */
+#define PIECE (PCM_RING_FRAMES / ICH_BDL_ENTRIES)
+
+static uint32_t g_nabm;
+static ich_bdl_entry_t bdl[ICH_BDL_ENTRIES] __attribute__((aligned(8)));
+
+static void card_stop(void) { bm8w(g_nabm, ICH_PCO_CR, 0); }
+
+static void card_start(void)
 {
-    memset(dev, 0, sizeof(*dev));
+    card_stop();
+    bm8w(g_nabm, ICH_PCO_CR, ICH_CR_RR);
+    for (int i = 0; i < 10000 && (bm8(g_nabm, ICH_PCO_CR) & ICH_CR_RR); i++) {}
+    bm8w(g_nabm, ICH_PCO_CR, 0);
+    bm16w(g_nabm, ICH_PCO_SR, 0x1C);
+    bm32w(g_nabm, ICH_PCO_BDBAR, (uint32_t)V2P(bdl));
+    bm8w(g_nabm, ICH_PCO_LVI, ICH_BDL_ENTRIES - 1);
+    bm8w(g_nabm, ICH_PCO_CR, ICH_CR_RPBM);
+}
+
+static uint32_t card_pos(void)
+{
+    uint32_t at, left;
+    do {
+        at = bm8(g_nabm, ICH_PCO_CIV) % ICH_BDL_ENTRIES;
+        left = bm16r(g_nabm, ICH_PCO_PICB) / 2u;
+    } while (at != bm8(g_nabm, ICH_PCO_CIV) % ICH_BDL_ENTRIES);
+    bm8w(g_nabm, ICH_PCO_LVI, (uint8_t)((at + ICH_BDL_ENTRIES - 1) % ICH_BDL_ENTRIES));
+    return at * PIECE + (left && left <= PIECE ? PIECE - left : 0);
+}
+
+static const pcm_card_t the_card = { "AC97", card_start, card_stop, card_pos };
+
+int ich_audio_init(void)
+{
 
     /* Find ICH AC97 on PCI */
     pci_device_t pdevs[4];
@@ -108,8 +141,6 @@ int ich_audio_init(ich_dev_t *dev)
     uint32_t nambar  = pci_get_bar(pd->bus, pd->device, pd->func, 0) & ~3U;
     uint32_t nabmbar = pci_get_bar(pd->bus, pd->device, pd->func, 1) & ~3U;
     if (!nambar || !nabmbar) { klog_write("ich_ac97: bad BARs\n"); return -1; }
-    dev->nambar  = nambar;
-    dev->nabmbar = nabmbar;
 
     /* ── AC link cold reset ──────────────────────────────────────────────── *
      * GLOB_CNT bit 1 = Cold Reset deassert (0=assert/reset, 1=normal).
@@ -148,7 +179,7 @@ int ich_audio_init(ich_dev_t *dev)
 
     nam_w(nambar, AC97_MASTER_VOL,    0x0000); /* max volume, no mute */
     nam_w(nambar, AC97_HEADPHONE_VOL, 0x0000);
-    nam_w(nambar, AC97_PCM_OUT_VOL,   0x0000);
+    nam_w(nambar, AC97_PCM_OUT_VOL,   0x0808); /* 0 dB (0 is 12 dB more) */
 
     /* ── VRA (Variable Rate Audio) ──────────────────────────────────────── */
     uint16_t ext_id = nam_r(nambar, AC97_EXT_AUDIO_ID);
@@ -156,9 +187,7 @@ int ich_audio_init(ich_dev_t *dev)
         uint16_t ctl = nam_r(nambar, AC97_EXT_AUDIO_CTL);
         nam_w(nambar, AC97_EXT_AUDIO_CTL, ctl | AC97_EXT_AUDIO_VRA);
         nam_w(nambar, AC97_FRONT_DAC_RATE, 48000);
-        dev->has_vra = 1;
     }
-    dev->rate = 48000;
 
     /* ── Reset PCM-out DMA channel ──────────────────────────────────────── */
     bm8w(nabmbar, ICH_PCO_CR, 0);
@@ -167,183 +196,14 @@ int ich_audio_init(ich_dev_t *dev)
     bm8w(nabmbar, ICH_PCO_CR, 0);
     bm16w(nabmbar, ICH_PCO_SR, 0x1C);   /* clear status bits */
 
-    /* ── Build BDL (32 entries, rotating through ICH_BUF_SLOTS PCM buffers) ── */
-    for (int i = 0; i < ICH_BUF_SLOTS; i++)
-        memset(dev->pcm_buf[i], 0, ICH_BUF_BYTES);
-    for (int i = 0; i < ICH_BDL_ENTRIES; i++) {
-        dev->bdl[i].addr    = (uint32_t)V2P(dev->pcm_buf[i % ICH_BUF_SLOTS]);
-        dev->bdl[i].samples = ICH_BUF_SAMPLES;
-        dev->bdl[i].flags   = ICH_BDL_BUP;
+    for (uint32_t i = 0; i < ICH_BDL_ENTRIES; i++) {
+        bdl[i].addr    = (uint32_t)V2P(pcm_ring) + i * PIECE * 4u;
+        bdl[i].samples = PIECE * 2u;
+        bdl[i].flags   = 0;
     }
-
-    /* Point BDBAR at BDL; LVI=0; do NOT start DMA yet */
-    bm32w(nabmbar, ICH_PCO_BDBAR, (uint32_t)V2P(dev->bdl));
-    bm8w(nabmbar, ICH_PCO_LVI, 0);
-
-    dev->present  = 1;
-    dev->volume   = 80;
-    dev->next_lvi = 0;
+    g_nabm = nabmbar;
+    pcm_attach(&the_card);
 
     klog_write("ich_ac97: init OK\n");
     return 0;
-}
-
-/* ── Volume ──────────────────────────────────────────────────────────────── */
-void ich_audio_set_volume(ich_dev_t *dev, uint8_t vol)
-{
-    if (!dev->present) return;
-    dev->volume = vol;
-    /* AC97 attenuation: 0=0 dB, 31=−46.5 dB (5-bit per channel) */
-    uint8_t att = (uint8_t)((100U - vol) * 31U / 100U);
-    uint16_t reg = (uint16_t)(((uint16_t)att << 8) | att);
-    if (vol == 0) reg |= 0x8000;
-    nam_w(dev->nambar, AC97_MASTER_VOL,  reg);
-    nam_w(dev->nambar, AC97_PCM_OUT_VOL, reg);
-}
-
-/* ── Busy check ──────────────────────────────────────────────────────────── *
- * Primary: DCH=1 (DMA halted) in SR means done.
- * Secondary: CIV == next_buf (current index caught up) means done.
- * Fallback: if CR RPBM not set, DMA wasn't running → not busy.            */
-int ich_audio_busy(ich_dev_t *dev)
-{
-    if (!dev->present) return 0;
-    uint8_t cr = bm8(dev->nabmbar, ICH_PCO_CR);
-    if (!(cr & ICH_CR_RPBM)) return 0;   /* DMA not running */
-    uint8_t sr = bm8(dev->nabmbar, ICH_PCO_SR);
-    if (sr & ICH_SR_DCH)  return 0;      /* DMA halted */
-    return 1;
-}
-
-/* ── Stop ────────────────────────────────────────────────────────────────── */
-void ich_audio_stop(ich_dev_t *dev)
-{
-    if (!dev->present) return;
-    bm8w(dev->nabmbar, ICH_PCO_CR, 0);
-    bm8w(dev->nabmbar, ICH_PCO_CR, ICH_CR_RR);  /* RR clears ALL regs incl. BDBAR */
-    delay_us(5000);
-    bm8w(dev->nabmbar, ICH_PCO_CR, 0);
-    bm16w(dev->nabmbar, ICH_PCO_SR, 0x1C);
-    /* RR wiped BDBAR — restore it */
-    bm32w(dev->nabmbar, ICH_PCO_BDBAR, (uint32_t)V2P(dev->bdl));
-    for (int i = 0; i < ICH_BUF_SLOTS; i++)
-        memset(dev->pcm_buf[i], 0, ICH_BUF_BYTES);
-    dev->next_lvi = 0;
-    bm8w(dev->nabmbar, ICH_PCO_LVI, 0);
-}
-
-/* ── Submit: 8-bit mono 22050 Hz → 16-bit stereo 48000 Hz ───────────────── *
- * Fills the next BDL entry (next_lvi, advancing mod 32), sets LVI,         *
- * and restarts DMA. VirtualBox uses a 32-entry ring, so we maintain all    *
- * 32 entries; PCM buffers rotate through ICH_BUF_SLOTS actual buffers.     */
-int ich_audio_submit(ich_dev_t *dev, const uint8_t *pcm8, uint32_t n8)
-{
-    if (!dev->present) return -1;
-
-    int     lvi  = dev->next_lvi;                /* BDL entry to fill */
-    int     slot = lvi % ICH_BUF_SLOTS;          /* PCM buffer to use */
-    int16_t *dst = dev->pcm_buf[slot];
-
-    /* Nearest-neighbour resample 22050 → 48000 Hz (Q16 fixed-point) */
-    const uint32_t STEP = (uint32_t)((uint64_t)22050U * 65536U / 48000U);
-    uint32_t frac = 0, si = 0;
-    int      out  = 0;
-
-    while (out < ICH_BUF_SAMPLES && si < n8) {
-        int16_t s = (int16_t)(((int32_t)pcm8[si] - 128) << 8);
-        dst[out * 2]     = s;
-        dst[out * 2 + 1] = s;
-        out++;
-        frac += STEP;
-        while (frac >= 65536U) { frac -= 65536U; si++; }
-    }
-    while (out < ICH_BUF_SAMPLES) {
-        dst[out * 2] = dst[out * 2 + 1] = 0;
-        out++;
-    }
-
-    /* Update this BDL entry to point at the filled PCM buffer */
-    dev->bdl[lvi].addr    = (uint32_t)V2P(dst);
-    dev->bdl[lvi].samples = (uint16_t)out;
-    dev->bdl[lvi].flags   = ICH_BDL_BUP;
-
-    /* Advance LVI to this entry and (re)start DMA */
-    bm8w(dev->nabmbar, ICH_PCO_LVI, (uint8_t)lvi);
-    bm16w(dev->nabmbar, ICH_PCO_SR, 0x1C);
-    bm8w(dev->nabmbar, ICH_PCO_CR, ICH_CR_RPBM);
-
-    dev->next_lvi = (lvi + 1) % ICH_BDL_ENTRIES;
-    return 0;
-}
-
-/* ── A stream: 16-bit stereo 48000 Hz frames, as many as the program has ───────
- * The ring is cut into chunks of 1536 frames (32 ms); at most three are queued (so a buffer is never written while the
- * hardware reads it: there are four). When the hardware has played everything (halted) the next write starts it again
- * from entry 0. A BDL entry counts 16-bit samples, two to a frame. */
-#define ICH_STREAM_CHUNK  1536
-#define ICH_STREAM_QUEUE  3
-
-/* The pace is kept by the clock, not by the hardware's position (a virtual sound card runs through its buffers much faster than they play): frames
- * sent so far against the time since the stream's beginning; when the sound has caught up with what was sent, the stream begins again from now. */
-static uint64_t s_base_ms, s_sent;
-
-static uint64_t stream_played(void)
-{
-    uint64_t now = debugmon_uptime_ms64();
-    uint64_t played = (now - s_base_ms) * 48u;
-    if (played > s_sent) { s_base_ms = now; s_sent = 0; played = 0; }       /* all of it has been played: begin again */
-    return played;
-}
-
-static void stream_restart(ich_dev_t *dev)
-{
-    bm8w(dev->nabmbar, ICH_PCO_CR, 0);
-    bm8w(dev->nabmbar, ICH_PCO_CR, ICH_CR_RR);
-    delay_us(2000);
-    bm8w(dev->nabmbar, ICH_PCO_CR, 0);
-    bm16w(dev->nabmbar, ICH_PCO_SR, 0x1C);
-    bm32w(dev->nabmbar, ICH_PCO_BDBAR, (uint32_t)V2P(dev->bdl));
-    dev->next_lvi = 0;
-    dev->sfill = 0;
-    dev->streaming = 1;
-    s_base_ms = debugmon_uptime_ms64(); s_sent = 0;
-}
-
-
-static void stream_submit(ich_dev_t *dev)
-{
-    int e = dev->next_lvi;
-    int16_t *buf = dev->pcm_buf[e % ICH_BUF_SLOTS];
-    if (dev->sfill < ICH_STREAM_CHUNK) memset(buf + dev->sfill * 2, 0, (ICH_STREAM_CHUNK - dev->sfill) * 4);
-    dev->bdl[e].addr = (uint32_t)V2P(buf);
-    dev->bdl[e].samples = (uint16_t)(ICH_STREAM_CHUNK * 2);
-    dev->bdl[e].flags = ICH_BDL_BUP;
-    bm8w(dev->nabmbar, ICH_PCO_LVI, (uint8_t)e);
-    bm16w(dev->nabmbar, ICH_PCO_SR, 0x1C);
-    bm8w(dev->nabmbar, ICH_PCO_CR, ICH_CR_RPBM);
-    dev->next_lvi = (e + 1) % ICH_BDL_ENTRIES;
-    dev->sfill = 0;
-    s_sent += ICH_STREAM_CHUNK;
-}
-
-int ich_stream_write(ich_dev_t *dev, const int16_t *src, uint32_t n)
-{
-    if (!dev->present) return -1;
-    if (!dev->streaming) stream_restart(dev);
-    while (n) {
-        if (dev->sfill == 0) {                           /* a new chunk: wait until the sound is near enough to what was sent */
-            while (s_sent - stream_played() >= (uint64_t)ICH_STREAM_QUEUE * ICH_STREAM_CHUNK) task_sleep(2);
-        }
-        uint32_t take = ICH_STREAM_CHUNK - dev->sfill;
-        if (take > n) take = n;
-        memcpy(dev->pcm_buf[dev->next_lvi % ICH_BUF_SLOTS] + dev->sfill * 2, src, (size_t)take * 4);
-        dev->sfill += take; src += take * 2; n -= take;
-        if (dev->sfill == ICH_STREAM_CHUNK) stream_submit(dev);
-    }
-    return 0;
-}
-
-void ich_stream_flush(ich_dev_t *dev)
-{
-    if (dev->present && dev->streaming && dev->sfill) stream_submit(dev);
 }

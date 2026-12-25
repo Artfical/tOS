@@ -224,7 +224,7 @@ void cmd_soundinfo(int argc, char **args)
         terminal_writestring(" device=");
         print_hex16(device);
         terminal_writestring("\n");
-        terminal_writestring("(only Intel ICH AC97 is currently supported -- report this ID to add a driver for it)\n");
+        terminal_writestring("(there is no driver for it)\n");
     } else {
         terminal_writestring("No PCI audio device found at all.\n");
     }

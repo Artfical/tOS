@@ -4,7 +4,7 @@ icon: media
 ---
 ## What you need
 
-tOS plays sound through an **Intel AC97** sound card: QEMU with `-device AC97`, VirtualBox (its default sound card is AC97) or VMware set to AC97. There is no driver for Intel HDA cards (most PCs) or for the Ensoniq ES1371 yet: without an AC97 card, `/dev/dsp` is not there and programs have no sound.
+A sound card: **HD Audio** (most PCs, VMware, VirtualBox), **AC97** (VirtualBox, QEMU with `-device AC97`) or an **Ensoniq AudioPCI** (VMware). With a Sound Blaster 16 or without a card, `/dev/dsp` is not there and programs have no sound.
 
 ## /dev/dsp
 
@@ -34,4 +34,4 @@ The plugin works and the card plays what it is given, but Firefox's own sound is
 
 - Recording (the microphone): no capture.
 - Several programs playing at once: the card takes one stream; the last to write wins.
-- Intel HDA and other sound cards.
+- Sound over HDMI.

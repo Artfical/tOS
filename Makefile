@@ -278,6 +278,7 @@ KERNEL_OBJS = \
     kernel/net/rtl8139.o \
     kernel/net/pcnet.o \
     kernel/net/e1000.o \
+    kernel/net/vmxnet3.o \
     kernel/net/virtio_net.o \
     kernel/net/ne2000.o \
     kernel/net/arp.o \
@@ -322,6 +323,7 @@ KERNEL_OBJS = \
     kernel/net/webfetch.o \
     kernel/net/http.o \
     kernel/audio/audio.o \
+    kernel/audio/pcmring.o \
     kernel/audio/wav_decoder.o \
     kernel/audio/mp3_decoder.o \
     kernel/audio/aac_decoder.o \

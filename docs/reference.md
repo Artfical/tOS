@@ -155,7 +155,7 @@ WebP and progressive JPEG pictures are not decoded yet (their alt text is shown)
 - **Boot:** GRUB (Multiboot1 or Multiboot2, auto-detected) — bootable via ISO or PXE
 - **Display:** VGA text mode (80x25); the GUI uses a Bochs/QEMU/VirtualBox VBE framebuffer at 1280x720 (1024x768 to 1920x1080 in Settings), falling back to the text-mode desktop without one. PS/2 mouse
 - **Input:** PS/2 keyboard (mandatory), PS/2 mouse (optional)
-- **Network:** RTL8139, PCnet (AMD Am79C970A/PCnet32), E1000, virtio-net, or NE2000 (RTL8029) NIC
+- **Network:** RTL8139, PCnet (AMD Am79C970A/PCnet32), E1000, E1000e, virtio-net, vmxnet3, or NE2000 (RTL8029) NIC
 - **Storage:** No disk required for boot — optional IDE disk for persistent storage via tFS
 - **tFS:** [git.artfical.com/Artfical/tfs](https://git.artfical.com/Artfical/tfs) — custom persistent filesystem
 
@@ -196,17 +196,13 @@ For networking (PCnet):
 qemu-system-x86_64 -cdrom tOS.iso -m 1024 -netdev user,id=net0 -device pcnet,netdev=net0
 ```
 
-For audio — QEMU SB16:
+For audio in QEMU:
 
 ```bash
-make run-audio
-# or manually:
-qemu-system-x86_64 -cdrom tOS.iso -m 1024M -soundhw sb16
+qemu-system-x86_64 -cdrom tOS.iso -m 1024M -device AC97          # or: -device intel-hda -device hda-output
 ```
 
-For audio — VirtualBox (ICH AC97, auto-detected):
-
-Enable **ICH AC97** in VirtualBox VM Settings → Audio → Audio Controller: ICH AC97. No extra flags needed; tOS auto-detects and uses ICH AC97 when SB16 is not present.
+VirtualBox and VMware need nothing: tOS finds the sound card they give the machine.
 
 ## Boot Process
 
@@ -537,7 +533,8 @@ Five NIC drivers are available, all auto-detected via PCI bus scanning:
 |---|---|---|
 | RTL8139 | `rtl8139.c` | Realtek Fast Ethernet |
 | PCnet | `pcnet.c` | AMD PCnet32 / Am79C970A (QEMU default) |
-| E1000 | `e1000.c` | Intel PRO/1000 |
+| E1000 | `e1000.c` | Intel PRO/1000, and the 82574L (E1000e) |
+| vmxnet3 | `vmxnet3.c` | VMware's paravirtual card |
 | virtio-net | `virtio_net.c` | VirtIO paravirtualized NIC |
 | NE2000 | `ne2000.c` | Realtek RTL8029 / NE2000 PCI clone |
 
@@ -1088,19 +1085,17 @@ rather than claiming a screenshot that wasn't actually taken.
 
 ## Audio
 
-tOS includes a full audio playback stack with automatic hardware detection. SB16 is tried first; ICH AC97 is used as a fallback (VirtualBox).
+tOS finds the sound card by itself, in this order: SB16, AC97, HD Audio, Ensoniq AudioPCI.
 
 ### Hardware
 
 | Component | Details |
 |-----------|---------|
-| Primary driver | SB16 — `kernel/audio/audio.c`, base 0x220/0x210/0x230, IRQ5, ISA DMA channel 1 |
-| Fallback driver | ICH AC97 — `kernel/drivers/audio/ich.c`, PCI class 04:01, 16-bit stereo 48 kHz DMA |
-| Output (SB16) | 8-bit unsigned PCM, mono, 22050 Hz via ISA DMA |
-| Output (ICH) | 8-bit mono 22050 Hz → converted to 16-bit signed stereo 48 kHz BDL DMA |
-| Volume | SB16: mixer reg 0x22; ICH AC97: Master Volume + PCM Out AC97 registers |
-| QEMU (SB16) | `-soundhw sb16` flag required (`make run-audio`) |
-| VirtualBox | Enable **ICH AC97** in VM Settings → Audio → Controller; auto-detected at boot |
+| SB16 | `kernel/audio/audio.c`, base 0x220/0x210/0x230, IRQ5, ISA DMA channel 1; 8-bit mono 22050 Hz |
+| AC97 | `kernel/drivers/audio/ich.c`, PCI class 04:01 (Intel ICH) |
+| HD Audio | `kernel/drivers/audio/hda.c`, PCI class 04:03; opens every analog output the codec has |
+| Ensoniq AudioPCI | `kernel/drivers/audio/es1370.c`, ES1370 and ES1371 (its second converter) |
+| Everything but SB16 | `kernel/audio/pcmring.c`: one 341 ms buffer of 16-bit stereo 48000 Hz the card plays round and round. The card's driver only starts, stops and says where it is; queueing, mixing short sounds in, volume and stopping when all has been played are here |
 
 ### Supported Formats
 

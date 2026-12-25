@@ -1,19 +1,15 @@
-# tOS starts from its disk without the disc, deleted files give their space back, and faster Linux windows
+# Sound on most computers, and tOS installs on VMware's disks
+
+## sound | Added
+- HD Audio sound cards: most PCs since 2005, VMware and VirtualBox.
+- The Ensoniq AudioPCI, the other sound card VMware gives its machines. It was tried with QEMU's ES1370; the ES1371 in VMware is set up differently, and that part could not be tried here.
+
+## sound | Fixed
+- Sound on AC97 cards (VirtualBox's usual one) crackled: small gaps, many a second. It is even now.
+- Opening the media player no longer resets the card while something else plays.
 
 ## disks | Added
-- An installed disk starts tOS by itself. When the installer is done, take the disc out and restart. This works on IDE, SATA and NVMe disks, on computers that start with a BIOS.
-- A disk installed by an earlier version gets this too, with everything on it kept: after this update, log in and leave the computer on for a few minutes. Then the disc can go.
-- An update takes over the start of the disk only after it has reached the login window once. One that does not start leaves the disk as it was.
+- SCSI disks on the controllers VMware offers: LSI Logic, LSI Logic SAS and Paravirtual. The disk was not seen before. tOS installs on them and starts from them without the disc. This was tried with the SAS and the Paravirtual one; the parallel LSI Logic speaks the same language as the SAS one, but there was none here to try it with.
 
-## disks | Fixed
-- On an installed system deleting a file never gave its space back, so the disk only got fuller. It does now. The first start after this update looks through the disk once and frees what files deleted earlier had left.
-- Empty folders on the startup disk can be removed.
-- `mkdir name` and `mv` in the Terminal work in the folder you are in. `mkdir` said nothing and made the folder somewhere else, in memory.
-- A slow disk no longer loses data: the IDE driver gave up on a disk that was busy for some seconds, and the file system went on as if the block had been read or written. It waits up to 30 seconds now, and an error stops the write and is reported.
-- A disk that gets full in the middle of a file leaves the file as long as what was written.
-
-## apps | Improved
-- Linux programs in a window (Firefox, LibreOffice, VLC, Geany, Wine) give their pictures to the screen through shared memory: in a test 6 times as many a second. This comes with version 1.19.7-12 of the `xorg` package.
-
-## disks | Improved
-- Older builds that nothing starts any more are removed from the disk: about 22 MB each.
+## network | Added
+- The network cards E1000e (82574L) and vmxnet3, which VMware gives newer machines.

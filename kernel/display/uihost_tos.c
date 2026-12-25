@@ -356,7 +356,7 @@ int uihost_disks(uihost_disk_t *out, int max)
         strncpy(d->dev, bd->name, sizeof(d->dev) - 1);
         d->size = bd->total_sectors * bd->sector_size;
         d->removable = bd->type == BLOCKDEV_USB_MSD;
-        const char *conn = bd->type == BLOCKDEV_USB_MSD ? "USB" : bd->type == BLOCKDEV_NVME ? "PCI-Express" : bd->type == BLOCKDEV_AHCI ? "SATA" : "ATA";
+        const char *conn = bd->type == BLOCKDEV_USB_MSD ? "USB" : bd->type == BLOCKDEV_NVME ? "PCI-Express" : bd->type == BLOCKDEV_AHCI ? "SATA" : bd->type == BLOCKDEV_SCSI ? "SCSI" : "ATA";
         strcpy(d->connection, conn);
         if (blockdev_ata(bd)) {
             const char *m = blockdev_ata(bd)->model;

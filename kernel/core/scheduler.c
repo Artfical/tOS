@@ -21,6 +21,7 @@ static uint32_t next_pid = 1;
 static volatile uint32_t system_ticks = 0;
 
 extern void timer_irq_stub(void);
+void pcm_tick(void);
 static void unlink_task(task_t *t);
 
 /* the frame timer_irq_stub returns through, at the top of the task's kernel stack */
@@ -453,6 +454,7 @@ uint64_t timer_handler(uint64_t esp)
      * software self-yield via the PIC's In-Service Register, but that
      * didn't hold up consistently across hypervisors.) */
     debugmon_tick();
+    pcm_tick();
     futex_wake_timeouts();
     {
         static uint64_t last;

@@ -14,12 +14,12 @@ void  audio_set_volume(uint8_t vol);
 int   audio_submit(const uint8_t *pcm, uint32_t len);
 int   audio_busy(void);
 void  audio_stop(void);
-/* A program's sound (/dev/dsp): 16-bit stereo 48000 Hz frames, waiting for room; only where the sound card is an AC97. 0 = taken, -1 = no such sound card */
+/* A program's sound (/dev/dsp): 16-bit stereo 48000 Hz frames, waiting for room; not on an SB16. 0 = taken, -1 = no such sound card */
 int   audio_stream_write(const int16_t *frames, uint32_t n);
 void  audio_stream_flush(void);
-int   audio_stream_available(void);        /* 1 when a program's sound can be played (an AC97 sound card) */
+int   audio_stream_available(void);        /* 1 when a program's sound can be played (any card but an SB16) */
 
-/* Returns a short string describing the active backend: "SB16", "AC97", or "" */
+/* Returns a short string describing the active backend: "SB16", "AC97", "HD Audio", "Ensoniq AudioPCI" or "None" */
 const char *audio_backend_name(void);
 
 /* Macro for compile-time use is not possible (runtime); use the function above.

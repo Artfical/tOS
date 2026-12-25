@@ -16,11 +16,11 @@ While the desktop draws, the log (`dmesg`) gets a `gfx:` line every two seconds 
 
 ## Network cards
 
-virtio-net, Intel E1000, RTL8139, PCnet and NE2000, with tOS's own network stack (Ethernet, IPv4 and IPv6, TCP, UDP, TLS, DHCP, DNS and more). See [Networking](networking). There is no Wi-Fi driver yet.
+virtio-net, vmxnet3, Intel E1000 and E1000e (82574L), RTL8139, PCnet and NE2000, with tOS's own network stack (Ethernet, IPv4 and IPv6, TCP, UDP, TLS, DHCP, DNS and more). See [Networking](networking). There is no Wi-Fi driver yet.
 
 ## Disks
 
-AHCI, ATA, NVMe, virtio-blk and virtio-scsi, USB storage, and a RAM disk. File systems are listed on [Files, disks and users](filesystems).
+AHCI, ATA, NVMe, SCSI (LSI Logic SAS and parallel, VMware Paravirtual; the parallel one has not been tried yet), USB storage, and a RAM disk. File systems are listed on [Files, disks and users](filesystems).
 
 ## USB
 
@@ -28,9 +28,9 @@ UHCI, OHCI, EHCI and xHCI host controllers, for keyboards, mice and storage.
 
 ## Sound
 
-Sound Blaster 16 and Intel AC97 (in QEMU: `-device AC97` or `-soundhw sb16`; in VirtualBox choose ICH AC97; in VMware set the sound card to AC97). Programs play through `/dev/dsp`, and ALSA programs (such as Firefox) through the `alsa-lib` package's plugin, which makes the ALSA `default` device play through `/dev/dsp`. System sounds (the beeps and the Dock's own sounds) use the same card.
+HD Audio (most PCs, VMware, VirtualBox), Intel AC97, Ensoniq AudioPCI (ES1370, ES1371) and Sound Blaster 16. The first three were tried in QEMU; the ES1371 differs from QEMU's ES1370 in how it is set up, and that part has not been tried yet. Programs play through `/dev/dsp`, and ALSA programs (such as Firefox) through the `alsa-lib` package's plugin, which makes the ALSA `default` device play through `/dev/dsp`. System sounds (the beeps and the Dock's own sounds) use the same card.
 
-Firefox's own sound is not reliable yet: the plugin and the card work, but Firefox's audio stream sometimes starts late and sometimes not at all (being investigated). There is no recording, and no driver for Intel HDA sound cards (most PCs) yet. `soundinfo` in the Terminal says which card tOS found. See [Sound for programs](dev-sound).
+Firefox's own sound is not reliable yet: the plugin and the card work, but Firefox's audio stream sometimes starts late and sometimes not at all (being investigated). There is no recording. `soundinfo` in the Terminal says which card tOS found. See [Sound for programs](dev-sound).
 
 ## Input
 
@@ -41,6 +41,6 @@ The touchpad support is new and has not been tried on real hardware yet (QEMU ha
 ## What is not there
 
 - Wi-Fi (no wireless driver yet; a wired card or a virtual machine's network works)
-- Intel HDA sound, and recording sound
+- Recording sound, and sound over HDMI
 - 3D acceleration: the desktop is drawn by the processor. A program can use the host's graphics card through virtio-gpu with virgl (`/dev/dri/renderD128`, see [OpenGL and EGL](dev-opengl)); elsewhere Mesa's software renderer is used. The `mesa` package (see [OpenGL and EGL](dev-opengl)) gives programs OpenGL and EGL with Mesa's software renderer
 - Booting is BIOS only for now (no UEFI yet)

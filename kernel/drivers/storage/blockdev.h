@@ -5,6 +5,7 @@
 #include "ata.h"
 #include "ahci.h"
 #include "nvme.h"
+#include "scsi.h"
 #include "usb_msd.h"
 
 #define BLOCKDEV_MAX        16
@@ -18,6 +19,7 @@ typedef enum {
     BLOCKDEV_AHCI,
     BLOCKDEV_NVME,
     BLOCKDEV_USB_MSD,
+    BLOCKDEV_SCSI,
 } blockdev_type_t;
 
 typedef struct blockdev {
@@ -41,6 +43,7 @@ void blockdev_init(void);
 int blockdev_register_ata(ata_device_t *dev);
 int blockdev_register_ahci(ahci_hba_t *hba, int port, uint64_t sectors);
 int blockdev_register_nvme(nvme_device_t *dev);
+int blockdev_register_scsi(scsi_disk_t *d);
 int blockdev_register_usb(usb_msd_device_t *dev);
 int blockdev_unregister(blockdev_t *bd);      /* the device went away */
 

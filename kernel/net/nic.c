@@ -3,6 +3,7 @@
 #include "pcnet.h"
 #include "e1000.h"
 #include "virtio_net.h"
+#include "vmxnet3.h"
 #include "ne2000.h"
 #include "net.h"
 #include "serial.h"
@@ -112,6 +113,13 @@ int nic_init(void)
     if (virtio_net_init() == 0) {
         nic_attach(virtio_net_send, virtio_net_poll);
         strncpy(nic_driver_name, "virtio-net", 31);
+        nic_log("OK\n");
+        return 0;
+    }
+    nic_log("no\nnic: probing vmxnet3... ");
+    if (vmxnet3_init() == 0) {
+        nic_attach(vmxnet3_send, vmxnet3_poll);
+        strncpy(nic_driver_name, "vmxnet3", 31);
         nic_log("OK\n");
         return 0;
     }
