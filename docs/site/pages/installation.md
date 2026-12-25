@@ -41,7 +41,7 @@ More options you may want:
 
 ## VMware
 
-Create a 64-bit machine of type "Other", give it at least 1 GB of memory, attach `tOS.iso` as the CD/DVD, and start it. The desktop uses VMware's VBE display at 1280x720. tOS has drivers for the disks (LSI Logic, LSI Logic SAS, Paravirtual SCSI, SATA, NVMe, IDE), network cards (E1000, E1000e, vmxnet3) and sound cards VMware offers; the machine has to start with a BIOS, not UEFI.
+Create a 64-bit machine of type "Other", give it at least 1 GB of memory, attach `tOS.iso` as the CD/DVD, and start it. The desktop uses VMware's VBE display at 1280x720. tOS has drivers for the disks (LSI Logic, LSI Logic SAS, Paravirtual SCSI, SATA, NVMe, IDE), network cards (E1000, E1000e, vmxnet3) and sound cards VMware offers. It starts with either firmware, BIOS or UEFI (Secure Boot off).
 
 ![tOS running in VMware](shot:vmware_desktop.png)
 
@@ -61,7 +61,7 @@ Replace `/dev/sdX` with your stick. Check the name with `lsblk` first: writing t
 |---|---|
 | CPU | x86-64 (64-bit). 32-bit programs run as well |
 | Memory | 1 GB or more recommended |
-| Boot | BIOS. The image is a bootable disc (GRUB); an installed disk starts by itself |
+| Boot | BIOS or UEFI (since 0.9.186; Secure Boot has to be off). The image is a bootable disc (GRUB); an installed disk starts by itself |
 | Display | A VBE framebuffer such as QEMU's `-vga std`, VirtualBox and VMware: 1280x720 by default, 1024x768 to 1920x1080 in Settings. Without one, tOS falls back to a text-mode desktop |
 | Input | PS/2 keyboard and mouse (virtual machines provide them) |
 | Network | virtio-net, vmxnet3, Intel E1000 or E1000e, Realtek RTL8139, AMD PCnet or NE2000 |
@@ -77,7 +77,7 @@ A disk installed by an earlier version gets this as well, and keeps everything o
 2. Log in and leave it on for a few minutes. The system copies itself to the disk in the background.
 3. Shut down, take the disc out, and start.
 
-This needs a computer (or virtual machine) that starts with a BIOS; UEFI is not supported yet.
+The disk then starts on computers (and virtual machines) with a BIOS and, since 0.9.186, with UEFI. For UEFI the disk's partition table has a small part of type EF: it is a file of the system (`/system/boot/efi.a` or `efi.b`) with GRUB in it, and nothing on the disk is moved for it.
 
 ## What you see first
 

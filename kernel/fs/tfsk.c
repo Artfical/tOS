@@ -1125,6 +1125,87 @@ int tfsk_file_blocks(tfsk_t *fs, const char *path, uint32_t *blocks, uint32_t n)
     return 0;
 }
 
+/* the first place with n free blocks in a row; 0 = none */
+static uint32_t find_run(tfsk_t *fs, uint32_t n, uint8_t *map)
+{
+    uint32_t total = (uint32_t)fs->sb.total_blocks, per = TFSK_BLOCK_SIZE * 8, from = 0, len = 0;
+    for (uint32_t blk = 0; blk < total; blk++) {
+        if (blk % per == 0 && tfsk_block_read(fs, fs->sb.block_bmp_blk + blk / per, map) < 0) return 0;
+        uint32_t o = blk % per;
+        if (o % 8 == 0 && map[o / 8] == 0xFF) { len = 0; blk += 7; continue; }
+        if (map[o / 8] & (1 << (o % 8))) { len = 0; continue; }
+        if (!len++) from = blk;
+        if (len == n) return from;
+    }
+    return 0;
+}
+
+int tfsk_make_run(tfsk_t *fs, const char *path, uint32_t n, uint32_t *first)
+{
+    const uint32_t per = TFSK_BLOCK_SIZE / 4, bits = TFSK_BLOCK_SIZE * 8;
+    uint32_t ino, at, nt = 0, tables[66];
+    tfsk_inode_t in;
+    if (!fs->mounted || fs->sb.version < TFSK_VERSION || n <= TFSK_DIRECT_BLOCKS + per || n > 64 * per) return -1;
+    int fd = tfsk_walk(fs, path, &ino) == 0 ? -1 : tfsk_vfs_open(fs, path, VFS_WRONLY | VFS_CREAT);
+    if (fd < 0) return -1;
+    tfsk_vfs_close(fs, fd);
+    /* (a disk that fails to read may have said that there is no such name: only what is a file, and empty, is touched) */
+    if (tfsk_walk(fs, path, &ino) != 0 || tfsk_inode_read(fs, ino, &in) != 0 || in.size || in.indirect || in.double_indirect || (in.mode & (TFSK_FT_DIR << 12))) return -1;
+    uint32_t *t = kcalloc(1, TFSK_BLOCK_SIZE), need = 2 + (n - TFSK_DIRECT_BLOCKS - per + per - 1) / per;
+    int ok = t && (at = find_run(fs, n, (uint8_t *)t)) != 0;
+    if (ok) {                                            /* its tables lie behind it */
+        fs->alloc_hint = at + n;
+        for (; nt < need && ok; nt++) {
+            int b = tfsk_block_alloc(fs);
+            if (b < 0) { ok = 0; break; }
+            tables[nt] = (uint32_t)b;
+            if (tables[nt] >= at && tables[nt] < at + n) ok = 0;
+        }
+    }
+    uint32_t taken = 0;
+    while (ok && taken < n) {                            /* the run itself, one block of the bitmap at a time */
+        uint32_t bi = (at + taken) / bits;
+        if (tfsk_block_read(fs, fs->sb.block_bmp_blk + bi, t) < 0) { ok = 0; break; }
+        uint32_t k = taken;
+        for (; k < n && (at + k) / bits == bi; k++) ((uint8_t *)t)[(at + k) % bits / 8] |= (uint8_t)(1 << ((at + k) % 8));
+        if (tfsk_block_write(fs, fs->sb.block_bmp_blk + bi, t) < 0) { ok = 0; break; }
+        taken = k;
+    }
+    fs->bmp_valid = 0;
+    fs->sb.free_blocks -= taken;
+    if (ok) {
+        memset(&in.u, 0, sizeof(in.u));
+        for (uint32_t i = 0; i < TFSK_DIRECT_BLOCKS; i++) in.u.ptr.direct[i] = at + i;
+        uint32_t next = TFSK_DIRECT_BLOCKS;
+        for (uint32_t k = 0; k < nt && ok; k++) {        /* 0: the first table, 1: the table of tables, 2..: the tables in it */
+            if (k == 1) { memset(t, 0, TFSK_BLOCK_SIZE); memcpy(t, tables + 2, (nt - 2) * 4); }
+            else for (uint32_t i = 0; i < per; i++, next++) t[i] = next < n ? at + next : 0;
+            ok = tfsk_block_write(fs, tables[k], t) >= 0;
+        }
+        in.indirect = tables[0];
+        in.double_indirect = tables[1];
+        in.size = n * TFSK_BLOCK_SIZE;
+        in.blocks = n;
+        if (ok) ok = tfsk_inode_write(fs, ino, &in) >= 0;
+    }
+    if (!ok) {
+        release_t *r = kcalloc(1, sizeof(*r));
+        if (r) {
+            for (uint32_t i = 0; i < nt; i++) release(fs, r, tables[i]);
+            for (uint32_t i = 0; i < taken; i++) release(fs, r, at + i);
+            release_flush(fs, r);
+            fs->sb.free_blocks += r->n;
+            free(r);
+        }
+        fs->bmp_valid = 0;
+        tfsk_vfs_unlink(fs, path);
+    }
+    sb_sync(fs);
+    if (t) free(t);
+    if (ok) *first = at;
+    return ok ? 0 : -1;
+}
+
 /* ------------------------------------------------------------------ check
  * Goes through every folder from the root and makes the two bitmaps what is really in use. Volumes of version 1 need it once: a deleted file's blocks
  * were never given back on them, and before 0.9.182 two programs writing at once could be given the same block. Nothing is written before all of it

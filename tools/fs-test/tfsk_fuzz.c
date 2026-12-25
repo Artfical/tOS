@@ -88,9 +88,35 @@ static void compare(int i, int fd, const char *when)
 
 static uint32_t some_size(void) { uint32_t k = rnd(10); return k < 3 ? rnd(70) : k < 7 ? rnd(20000) : k < 9 ? rnd(400000) : rnd(6000000); }
 
+#ifndef OLD
+/* a file whose blocks are neighbours (tfsk_make_run), then filled as an ordinary one */
+static void run_step(void)
+{
+    char p[120];
+    static uint32_t blk[4000];
+    uint32_t n = 1037 + rnd(2900), first = 0;
+    fresh(p);
+    if (find(p) >= 0 || nn >= MAXN || total + n * 4096ull >= limit) return;
+    vfs_entry_t e;
+    if (tfsk_make_run(ctx, p, n, &first) != 0) { if (ops->stat(ctx, p, &e) == 0) DIE("%s is there though it could not be made", p); return; }
+    if (tfsk_file_blocks(ctx, p, blk, n) != 0) DIE("blocks of %s", p);
+    for (uint32_t i = 0; i < n; i++) if (blk[i] != first + i) DIE("%s is in pieces", p);
+    int i = nn++;
+    memset(&node[i], 0, sizeof(node[i])); strcpy(node[i].path, p);
+    node[i].size = n * 4096; node[i].data = malloc(node[i].size); total += node[i].size;
+    for (uint32_t k = 0; k < node[i].size; k++) node[i].data[k] = (uint8_t)(k * 31 + (k >> 9) + n);
+    int fd = ops->open(ctx, p, VFS_WRONLY);
+    for (uint32_t o = 0, w; o < node[i].size; o += w) { w = 1 + rnd(300000); if (w > node[i].size - o) w = node[i].size - o; if (ops->write(ctx, fd, node[i].data + o, w) != (int)w) DIE("writing %s", p); }
+    ops->close(ctx, fd);
+}
+#endif
+
 static void step(void)
 {
     char p[120];
+#ifndef OLD
+    if (rnd(40) == 0) { run_step(); return; }
+#endif
     uint32_t k = rnd(100);
     int i;
     if (k < 32) {                                            /* a file, new or over an old one */
@@ -173,7 +199,9 @@ static void faulty_step(void)
     int l = snprintf(p, 40, "/a%u", rnd(12)); if (rnd(3)) snprintf(p + l, 20, "/b%u", rnd(12));
     l = snprintf(q, 40, "/a%u", rnd(12)); if (rnd(3)) snprintf(q + l, 20, "/b%u", rnd(12));
     uint32_t k = rnd(10);
-    if (k < 2) ops->mkdir(ctx, p, 0755);
+    uint32_t at;
+    if (rnd(25) == 0) tfsk_make_run(ctx, p, 1037 + rnd(500), &at);
+    else if (k < 2) ops->mkdir(ctx, p, 0755);
     else if (k < 4) ops->unlink(ctx, p);
     else if (k < 5) ops->rename(ctx, p, q);
     else {

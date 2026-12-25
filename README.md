@@ -73,7 +73,7 @@ tpkg list                 # what is installed
 
 ## Requirements
 
-x86-64 CPU, 1 GB of memory or more recommended (Linux programs and packages live in RAM), BIOS boot through GRUB, a Bochs/QEMU/VirtualBox VBE display for the desktop, a PS/2 keyboard. Supported network cards: virtio-net, E1000, RTL8139, PCnet, NE2000.
+x86-64 CPU, 1 GB of memory or more recommended (Linux programs and packages live in RAM), BIOS or UEFI boot through GRUB, a Bochs/QEMU/VirtualBox VBE display for the desktop, a PS/2 keyboard. Supported network cards: virtio-net, E1000, RTL8139, PCnet, NE2000.
 
 ## Documentation
 

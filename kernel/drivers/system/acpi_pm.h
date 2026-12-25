@@ -1,9 +1,6 @@
-#ifndef TOS_ACPİ_PM_H
-#define TOS_ACPİ_PM_H
+#ifndef ACPI_PM_H
+#define ACPI_PM_H
 
-#include <stdint.h>
-
-int acpi_pm_init(void);
-void acpi_pm_shutdown(void);
+void acpi_poweroff(void);       /* turns the computer off (the disks' caches are written first); comes back if it could not */
 
 #endif

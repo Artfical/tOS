@@ -37,42 +37,33 @@ static inline uint64_t rdtsc(void)
     return ((uint64_t)hi << 32) | lo;
 }
 
-/* Polls the PIT's raw countdown register (channel 0) directly instead
- * of counting delivered IRQ0 ticks. Some hypervisors (VMware in
- * particular) coalesce or delay timer interrupt delivery under load
- * ("lost ticks"), which would make tick-counting-based calibration
- * think less real time had passed than actually had -- silently
- * making tsc_per_ms too large, and every later millisecond-based wait
- * (e.g. the UI click/open sound's busy-wait in pcspkr_beep()) run for
- * far longer than intended in real wall-clock time. The PIT's
- * internal counter keeps decrementing at its fixed 1.193182MHz
- * oscillator rate regardless of whether the CPU is ever interrupted
- * about it, so reading it back directly (same technique as
- * kernel.c's busy_delay_ms()) sidesteps interrupt-coalescing
- * entirely. Safe to call regardless of which mode/divisor channel 0
- * is currently programmed with, since this only reads decrements. */
+/* The PIT's channel 2 counts down once, 30 ms at its fixed 1.193182 MHz, and shows on port 0x61 when it is through; the TSC is read before and after.
+ * Nothing is counted in ticks (some hypervisors deliver them late or not at all) or in wraps of a counter (what channel 0 starts from is the
+ * firmware's choice, and a machine that is held up for longer than a wrap loses it: both made the clock wrong). Being held up can only make a
+ * measurement longer, so the shortest of several is right. */
+#define CALIB_MS     30u
+#define CALIB_COUNTS (1193182u * CALIB_MS / 1000u)
+
 void debugmon_calibrate_tsc(void)
 {
-    outb(0x43, 0x00); /* latch channel 0's current count */
-    uint16_t prev = (uint16_t)inb(0x40);
-    prev |= (uint16_t)inb(0x40) << 8;
-
-    uint32_t elapsed_counts = 0;
-    uint64_t start_tsc = rdtsc();
-    const uint32_t target_counts = 1193182u / 5; /* ~200ms of real PIT oscillator time */
-
-    while (elapsed_counts < target_counts) {
-        outb(0x43, 0x00);
-        uint16_t curr = (uint16_t)inb(0x40);
-        curr |= (uint16_t)inb(0x40) << 8;
-        elapsed_counts += (uint16_t)(prev - curr);
-        prev = curr;
+    outb(0x43, 0x34); outb(0x40, 0); outb(0x40, 0);          /* channel 0 from 65536, as a BIOS leaves it: busy_delay_ms() counts on that */
+    uint8_t port = inb(0x61);
+    uint64_t best = 0;
+    for (int i = 0; i < 7; i++) {
+        uint64_t flags = irq_save();
+        outb(0x61, (uint8_t)((port & ~2u) | 1u));            /* counting, the speaker off */
+        outb(0x43, 0xB0);
+        outb(0x42, (uint8_t)CALIB_COUNTS);
+        uint64_t t0 = rdtsc(), t = 0;
+        outb(0x42, (uint8_t)(CALIB_COUNTS >> 8));            /* off it goes */
+        uint32_t looks = 0;
+        while (!(inb(0x61) & 0x20) && ++looks < 10000000u) {}
+        t = rdtsc() - t0;
+        irq_restore(flags);
+        if (looks > 2 && looks < 10000000u && (!best || t < best)) best = t;
     }
-
-    uint64_t elapsed_tsc = rdtsc() - start_tsc;
-    uint32_t elapsed_ms = elapsed_counts / 1193; /* 1193182 counts/sec */
-
-    tsc_per_ms = elapsed_ms ? (elapsed_tsc / elapsed_ms) : 0;
+    outb(0x61, port);
+    tsc_per_ms = best / CALIB_MS;
     calib_tsc0 = rdtsc();
 }
 

@@ -12,6 +12,10 @@
  * A disk that starts by itself. tFS never uses its first block; kernel/boot/diskboot.s goes there, with a record that says where on the disk the
  * kernel and the initrd are. The boot code knows no file system, so the record holds the numbers of their blocks (in a list of its own, a file too):
  * the files must stay where they are as long as the record names them. The record is one sector: writing it is the switch from one build to another.
+ *
+ * UEFI starts a program from a FAT partition instead. That partition is the beginning of a tFS file, /system/boot/efi.a or .b, whose blocks are
+ * neighbours: assets/boot/efi.img (GRUB), then the kernel, then the initrd, with their places in GRUB's configuration (GRUB cannot read a file that is
+ * in pieces by its block numbers). The partition table in the first sector points at it, so there too one sector is the switch.
  */
 
 #define SECTORS 8
@@ -146,6 +150,120 @@ static int write_whole(const char *path, const void *data, uint32_t len)
     return done == len ? 0 : -1;
 }
 
+/* ------------------------------------------------------------------ UEFI */
+#define EFI_IMG  "/assets/boot/efi.img"
+#define EFI_CFG  32768u                     /* what tools/mkefi.sh leaves for TOS.CFG */
+
+static uint32_t put_text(uint8_t *to, uint32_t at, const char *s)
+{
+    while (*s && at < EFI_CFG) to[at++] = (uint8_t)*s++;
+    return at;
+}
+
+static uint32_t put_number(uint8_t *to, uint32_t at, uint64_t v)
+{
+    char b[21];
+    int i = 20;
+    b[20] = 0;
+    do b[--i] = (char)('0' + v % 10); while (v /= 10);
+    return put_text(to, at, b + i);
+}
+
+static int make_run(void *ctx, void *arg)
+{
+    job_t *j = arg;
+    return tfsk_make_run((tfsk_t *)ctx, j->path, j->n, j->blocks);
+}
+
+/* one after the other, each filled up to whole blocks */
+static int write_parts(const char *path, const uint8_t *const *part, const uint32_t *len, int n)
+{
+    static const uint8_t zeros[TFSK_BLOCK_SIZE];
+    int fd = vfs_open(path, VFS_WRONLY), ok = fd >= 0;
+    for (int i = 0; i < n && ok; i++) {
+        uint32_t rest = (0u - len[i]) % TFSK_BLOCK_SIZE;
+        for (uint32_t o = 0; o < len[i] && ok;) {
+            uint32_t k = len[i] - o < 262144 ? len[i] - o : 262144;
+            ok = vfs_write(fd, part[i] + o, k) == (int)k;
+            o += k;
+            task_yield();
+        }
+        if (ok && rest) ok = vfs_write(fd, zeros, rest) == (int)rest;
+    }
+    if (fd >= 0) vfs_close(fd);
+    return ok ? 0 : -1;
+}
+
+/* Writes the partition for these files, not where the present one is (*old gets that file's path). Returns its first block and how many blocks
+ * the part that UEFI sees has, 0 = it could not be done. */
+static uint32_t efi_make(uint8_t *first, const uint8_t *k, uint32_t klen, const uint8_t *in, uint32_t ilen, uint32_t sum, uint32_t *count, const char **old)
+{
+    static const char *const names[2] = { "/mnt/system/boot/efi.a", "/mnt/system/boot/efi.b" };
+    uint32_t len = 0, at = 0, begin = 0, now = 0, cfg = 0;
+    vfs_entry_t e;
+    if (vfs_stat(EFI_IMG, &e) == 0) len = e.size;
+    uint32_t n = len / TFSK_BLOCK_SIZE, kn = (klen + TFSK_BLOCK_SIZE - 1) / TFSK_BLOCK_SIZE, all = n + kn + (ilen + TFSK_BLOCK_SIZE - 1) / TFSK_BLOCK_SIZE;
+    uint8_t *img = len && len % TFSK_BLOCK_SIZE == 0 ? malloc(len) : 0;
+    uint32_t *blk = malloc(all * 4);
+    int fd = img ? vfs_open(EFI_IMG, VFS_RDONLY) : -1;
+    while (fd >= 0 && at < len) { int r = vfs_read(fd, img + at, len - at); if (r <= 0) break; at += (uint32_t)r; }
+    if (fd >= 0) vfs_close(fd);
+    if (img && blk && at == len) for (uint32_t o = 512; o + EFI_CFG <= len && !cfg; o += 512) if (!memcmp(img + o, "#tOS: what", 10)) cfg = o;
+
+    for (int i = 0; i < 4; i++) if (first[446 + i * 16 + 4] == 0xEF) now = rd32(first + 446 + i * 16 + 8) / 8;
+    int use = 0;
+    if (now && vfs_stat(names[0], &e) == 0 && e.size / TFSK_BLOCK_SIZE <= all + 4096) {
+        uint32_t *b = malloc((e.size / TFSK_BLOCK_SIZE + 1) * 4);
+        job_t j = { .path = names[0] + 4, .blocks = b, .n = e.size / TFSK_BLOCK_SIZE };
+        if (b && vfs_fs_call("/mnt", blocks_of, &j) == 0 && b[0] == now) use = 1;
+        if (b) free(b);
+    }
+    *old = names[!use];
+    const char *path = names[use];
+    if (vfs_exists(path)) vfs_unlink(path);
+    job_t j = { .path = path + 4, .blocks = &begin, .n = all, .first = first };
+    int ok = cfg && !vfs_exists(path) && vfs_fs_call("/mnt", make_run, &j) == 0;
+    if (ok) {
+        uint8_t *c = img + cfg;
+        memset(c, '\n', EFI_CFG);
+        uint64_t ks = (uint64_t)(begin + n) * 8, kc = (uint64_t)kn * 8;
+        uint32_t t = put_text(c, 0, "regexp --set=1:d '^([^,]+)' \"$root\"\n");
+        for (int i = 0; i < 3; i++) {
+            t = put_text(c, t, i ? "module ($d)" : "multiboot ($d)");
+            t = put_number(c, t, i == 1 ? ks + kc : ks);
+            t = put_text(c, t, "+");
+            t = put_number(c, t, i == 1 ? (uint64_t)(all - n - kn) * 8 : kc);
+            t = put_text(c, t, "\n");
+        }
+        put_text(c, t, "boot\n");
+        const uint8_t *part[3] = { img, k, in };
+        const uint32_t lens[3] = { len, klen, ilen };
+        ok = write_parts(path, part, lens, 3) == 0;
+        for (uint32_t i = 0; i < all; i++) blk[i] = begin + i;
+        for (uint32_t i = n; i < all && ok; i += 64) {       /* as it will be read */
+            j.blocks = blk + i; j.n = all - i < 64 ? all - i : 64;
+            ok = vfs_fs_call("/mnt", add_up, &j) == 0;
+            task_yield();
+        }
+        if (j.sum != sum) ok = 0;
+        if (!ok) vfs_unlink(path);
+    }
+    if (img) free(img);
+    if (blk) free(blk);
+    *count = n;
+    return ok ? begin : 0;
+}
+
+static void put_partition(uint8_t *first, int i, int active, uint8_t type, uint64_t start, uint64_t count)
+{
+    uint8_t *p = first + 446 + i * 16;
+    if (start > 0xFFFFFFFFull || !count) return;
+    uint32_t s = (uint32_t)start, c = count > 0xFFFFFFFFull - start ? (uint32_t)(0xFFFFFFFFull - start) : (uint32_t)count;
+    p[0] = active ? 0x80 : 0; p[1] = active ? 0 : 0xFE; p[2] = active ? 9 : 0xFF; p[3] = active ? 0 : 0xFF;
+    p[4] = type; p[5] = 0xFE; p[6] = 0xFF; p[7] = 0xFF;
+    memcpy(p + 8, &s, 4); memcpy(p + 12, &c, 4);
+}
+
 /* From now on the disk at /mnt starts `build`, whose files are there already: kernel and initrd are their paths in the file system (without /mnt), k and
  * in what is in them. 0 = done. */
 int diskboot_set(unsigned build, const char *kernel, const uint8_t *k, uint32_t klen, const char *initrd, const uint8_t *in, uint32_t ilen)
@@ -217,17 +335,23 @@ int diskboot_set(unsigned build, const char *kernel, const uint8_t *k, uint32_t 
         uint32_t s = 0;
         for (int i = 0; i < 127; i++) s += ((uint32_t *)rec)[i];
         rec->check = 0u - s;
+        const char *old = 0;
+        uint8_t *table = kcalloc(1, TFSK_BLOCK_SIZE);        /* (first is overwritten while the files are read back) */
+        if (table) memcpy(table, first, TFSK_BLOCK_SIZE);
+        uint32_t en = 0, eb = table ? efi_make(table, k, klen, in, ilen, rec->sum, &en, &old) : 0;
+        if (table) free(table);
+        if (!eb) klog_write("diskboot: no part for UEFI: the disk starts with a BIOS only\n");
         memset(first, 0, TFSK_BLOCK_SIZE);
         memcpy(first, diskboot_code, (size_t)(diskboot_code_end - diskboot_code));
-        /* one partition, the first that starts: some BIOSes look for one. Type DA: no file system of another system's */
-        uint64_t rest = total * 8 - SECTORS;
-        uint8_t *p = first + 446;
-        p[0] = 0x80; p[1] = 0; p[2] = 9; p[3] = 0; p[4] = 0xDA; p[5] = 0xFE; p[6] = 0xFF; p[7] = 0xFF;
-        uint32_t start = SECTORS, count = rest > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)rest;
-        memcpy(p + 8, &start, 4); memcpy(p + 12, &count, 4);
+        /* The first partition starts: some BIOSes look for one. Type DA: no file system of another system's. The one for UEFI lies in the middle of the
+         * file system, and UEFI wants none that lap over each other: so there are three. */
+        uint64_t sectors = total * 8, e0 = eb ? (uint64_t)eb * 8 : sectors, e1 = e0 + (eb ? (uint64_t)en * 8 : 0);
+        put_partition(first, 0, 1, 0xDA, SECTORS, e0 - SECTORS);
+        if (eb) { put_partition(first, 1, 0, 0xEF, e0, e1 - e0); put_partition(first, 2, 0, 0xDA, e1, sectors - e1); }
         job_t w = { .first = first, .rec = rec };
         why = "the first block could not be written";
         ok = vfs_fs_call("/mnt", write_first, &w) == 0;
+        if (ok && old && vfs_exists(old)) vfs_unlink(old);       /* nothing starts from it now */
     }
     klog_write(ok ? "diskboot: the disk starts this build by itself\n" : "diskboot: ");
     if (!ok) { klog_write(why); klog_write("\n"); }

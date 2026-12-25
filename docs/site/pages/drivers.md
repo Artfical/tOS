@@ -43,4 +43,4 @@ The touchpad support is new and has not been tried on real hardware yet (QEMU ha
 - Wi-Fi (no wireless driver yet; a wired card or a virtual machine's network works)
 - Recording sound, and sound over HDMI
 - 3D acceleration: the desktop is drawn by the processor. A program can use the host's graphics card through virtio-gpu with virgl (`/dev/dri/renderD128`, see [OpenGL and EGL](dev-opengl)); elsewhere Mesa's software renderer is used. The `mesa` package (see [OpenGL and EGL](dev-opengl)) gives programs OpenGL and EGL with Mesa's software renderer
-- Booting is BIOS only for now (no UEFI yet)
+- Secure Boot: it has to be off for tOS to start with UEFI. On a computer whose graphics card tOS has no driver for, there is no picture

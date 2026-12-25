@@ -83,7 +83,7 @@ int pcm_write(const int16_t *src, uint32_t n)
         if (!take) {
             if (state == FILLING) go();
             irq_restore(f);
-            task_sleep(2);
+            task_yield();
             continue;
         }
         if (take > n) take = n;

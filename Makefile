@@ -377,7 +377,7 @@ WOLF_ASM_SRCS := $(wildcard kernel/wolf3d/port/*.s)
 WOLF_OBJS := $(WOLF_CXX_SRCS:.cpp=.o) $(WOLF_C_SRCS:.c=.o) $(WOLF_ASM_SRCS:.s=.o)
 KERNEL_OBJS += $(WOLF_OBJS)
 
-PROGRAMS = assets/boot/bootvideo.bin programs/tosgui_demo.py programs/hello.t programs/bsstest.t \
+PROGRAMS = assets/boot/bootvideo.bin assets/boot/efi.img programs/tosgui_demo.py programs/hello.t programs/bsstest.t \
 	programs/filetest.t programs/gfxtest.t programs/termtest.t programs/nettest.t programs/cryptotest.t assets/doom1.wad \
 	assets/wolf3d/audiohed.wl1 assets/wolf3d/audiot.wl1 assets/wolf3d/gamemaps.wl1 \
 	assets/wolf3d/maphead.wl1 assets/wolf3d/vgadict.wl1 assets/wolf3d/vgagraph.wl1 \
@@ -577,14 +577,15 @@ initrd.tar: $(PROGRAMS) linux-runtime/.stamp
 	tar cf $@ --format=ustar $(PROGRAMS)
 	tar rf $@ --format=ustar -C linux-runtime lib64 lib
 
-tOS.iso: kernel/tOS.elf initrd.tar
+# starts with a BIOS (GRUB from grub-mkrescue) and with UEFI (assets/boot/efi.img, made by tools/mkefi.sh)
+tOS.iso: kernel/tOS.elf initrd.tar assets/boot/efi.img
 	mkdir -p iso/boot/grub
 	cp kernel/tOS.elf iso/boot/
 	cp initrd.tar iso/boot/
 	cp boot/grub/grub.cfg iso/boot/grub/
 	PATH="/tmp/xorriso_ubuntu/usr/bin:$$PATH" \
 	LD_LIBRARY_PATH="/tmp/xorriso_ubuntu/usr/lib/x86_64-linux-gnu:$$LD_LIBRARY_PATH" \
-	grub-mkrescue -o $@ iso
+	grub-mkrescue -o $@ iso -append_partition 2 0xef $(CURDIR)/assets/boot/efi.img -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot
 
 run: tOS.iso
 	qemu-system-x86_64 -cdrom tOS.iso -m 1024M \

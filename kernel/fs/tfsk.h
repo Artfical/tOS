@@ -116,6 +116,7 @@ int  tfsk_format(ata_device_t *dev, uint64_t blocks, const char *volume);
 int  tfsk_probe_and_mount(tfsk_t *fs);
 int  tfsk_check(tfsk_t *fs);                    /* makes the bitmaps what the files say; 0 = the volume is version 2 now */
 int  tfsk_file_blocks(tfsk_t *fs, const char *path, uint32_t *blocks, uint32_t n);      /* where the file's n blocks are; it must have exactly that many */
+int  tfsk_make_run(tfsk_t *fs, const char *path, uint32_t n, uint32_t *first);      /* a new file of n blocks which are neighbours, for a reader that knows no file system */
 int  tfsk_probe(ata_device_t *dev);           /* 0 = a tFS is on it; read-only */
 void tfsk_mount_vfs(tfsk_t *fs, const char *mount_point);
 

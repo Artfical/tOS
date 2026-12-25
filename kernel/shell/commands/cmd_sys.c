@@ -1,3 +1,4 @@
+#include "acpi_pm.h"
 #include "commands.h"
 #include "update.h"
 #include "auth.h"
@@ -631,6 +632,8 @@ void cmd_bootrec(int argc, char **args)
 void cmd_shutdown(int argc, char **args)
 {
     (void)argc; (void)args;
+    terminal_writestring("Turning off...\n");
+    acpi_poweroff();
     terminal_writestring("System halted.\n");
     for (;;) { asm volatile("hlt"); }
 }
@@ -646,21 +649,8 @@ void cmd_sleep(int argc, char **args)
         terminal_writestring("sleep: invalid duration\n");
         return;
     }
-    for (int s = 0; s < sec; s++) {
-        uint32_t needed = 1193182;
-        outb(0x43, 0x00);
-        uint16_t start = inb(0x40);
-        start |= inb(0x40) << 8;
-        uint32_t elapsed = 0;
-        uint16_t prev = start;
-        while (elapsed < needed) {
-            outb(0x43, 0x00);
-            uint16_t curr = inb(0x40);
-            curr |= inb(0x40) << 8;
-            elapsed += (prev - curr) & 0xFFFF;
-            prev = curr;
-        }
-    }
+    uint64_t since = debugmon_uptime_ms64();
+    while (debugmon_uptime_ms64() - since < (uint64_t)sec * 1000u) task_yield();
 }
 
 void cmd_uptime(int argc, char **args)

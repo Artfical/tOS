@@ -62,12 +62,14 @@ void kexec_boot(const uint8_t *elf, uint32_t elf_len, const uint8_t *initrd, uin
     mod[1] = (uint32_t)V2P(initrd) + initrd_len;
     mod[2] = 0;
     mod[3] = 0;
-    uint64_t base, len;                                                   /* and the memory above 4 GB */
+    uint64_t base, len;                                                   /* and the map of it */
     uint8_t *map = (uint8_t *)P2V(MBMAP);
     uint32_t used = 0;
-    for (int i = 0; memory_high_range(i, &base, &len); i++, used += 24) {
-        uint32_t size = 20, type = 1;
+    for (int k = 0, i = 0; k < 3; i++) {
+        if (!(k == 2 ? memory_acpi_range(i, &base, &len) : k ? memory_high_range(i, &base, &len) : memory_low_range(i, &base, &len))) { k++; i = -1; continue; }
+        uint32_t size = 20, type = k == 2 ? 3 : 1;
         memcpy(map + used, &size, 4); memcpy(map + used + 4, &base, 8); memcpy(map + used + 12, &len, 8); memcpy(map + used + 20, &type, 4);
+        used += 24;
     }
     if (used) { mb[0] |= 1 << 6; mb[11] = used; mb[12] = MBMAP; }
 

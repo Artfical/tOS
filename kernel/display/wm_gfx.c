@@ -1,3 +1,4 @@
+#include "acpi_pm.h"
 #include "wm.h"
 #include "vgl.h"
 #include "virtio_gpu.h"
@@ -3717,6 +3718,9 @@ static void login_transition(const uint32_t *from)
 static void shutdown_screen(void)
 {
     gfx_fill(&bs, 0, 0, SW, SH, 0x000000);
+    memcpy(lfb, back, (size_t)SW * SH * 4);
+    bochs_update_rect(&vdev, 0, 0, SW, SH);
+    acpi_poweroff();                                                     /* (what follows is for a computer that stays on) */
     gfx_blit_scaled(&bs, icon("launcher", 1), (SW - 72) / 2, SH / 2 - 110, 72, 72, 255);
     gfx_text_center(&bs, &ui_font_title, 0, SH / 2 - 20, SW, "tOS", C_TEXT, 255);
     gfx_text_center(&bs, &ui_font_regular, 0, SH / 2 + 20, SW, "It is now safe to turn off your computer.", C_TEXT_DIM, 255);

@@ -141,6 +141,65 @@ static int heap_free_ok(heap_header_t *h)
 
 int memory_ready(void) { return heap_start != 0; }
 
+static struct { uint64_t base, len; } lo_ranges[128];
+static int lo_nranges;
+
+void memory_note_low(uint64_t base, uint64_t len)
+{
+    uint64_t end = base + len;
+    if (end < base || base >= 0x100000000ull) return;
+    if (end > 0x100000000ull) end = 0x100000000ull;
+    base = (base + PAGE_SIZE - 1) & ~(uint64_t)(PAGE_SIZE - 1);
+    end &= ~(uint64_t)(PAGE_SIZE - 1);
+    if (end <= base) return;
+    if (lo_nranges && lo_ranges[lo_nranges - 1].base + lo_ranges[lo_nranges - 1].len == base) { lo_ranges[lo_nranges - 1].len += end - base; return; }
+    if (lo_nranges >= 128) return;
+    lo_ranges[lo_nranges].base = base;
+    lo_ranges[lo_nranges++].len = end - base;
+}
+
+int memory_low_range(int i, uint64_t *base, uint64_t *len)
+{
+    if (i < 0 || i >= lo_nranges) return 0;
+    *base = lo_ranges[i].base; *len = lo_ranges[i].len;
+    return 1;
+}
+
+static struct { uint64_t base, len; } acpi_ranges[16];
+static int acpi_nranges;
+
+void memory_note_acpi(uint64_t base, uint64_t len)
+{
+    if (acpi_nranges >= 16 || !len || len > 0x2000000 || base + len > 0x100000000ull) return;
+    acpi_ranges[acpi_nranges].base = base;
+    acpi_ranges[acpi_nranges++].len = len;
+}
+
+int memory_acpi_range(int i, uint64_t *base, uint64_t *len)
+{
+    if (i < 0 || i >= acpi_nranges) return 0;
+    *base = acpi_ranges[i].base; *len = acpi_ranges[i].len;
+    return 1;
+}
+
+uint32_t memory_low_top(void)
+{
+    uint64_t top = 0;
+    for (int i = 0; i < lo_nranges; i++) if (lo_ranges[i].base + lo_ranges[i].len > top) top = lo_ranges[i].base + lo_ranges[i].len;
+    return (uint32_t)(top / 1024);
+}
+
+/* the first address from `at` on with len bytes of memory in one piece */
+static uint32_t low_room(uint32_t at, uint32_t len)
+{
+    uint64_t best = 0;
+    for (int i = 0; i < lo_nranges; i++) {
+        uint64_t from = lo_ranges[i].base > at ? lo_ranges[i].base : at;
+        if (from + len <= lo_ranges[i].base + lo_ranges[i].len && (!best || from < best)) best = from;
+    }
+    return best ? (uint32_t)best : at;
+}
+
 void memory_init(uint32_t mem_upper, uint32_t reserved_end)
 {
     total_pages = (mem_upper * 1024) / PAGE_SIZE;
@@ -171,6 +230,8 @@ void memory_init(uint32_t mem_upper, uint32_t reserved_end)
      * heap_start already is below. */
     uint32_t bitmap_addr = (kernel_end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
     if (bitmap_addr < KERNEL_HEAP_START) bitmap_addr = KERNEL_HEAP_START;
+    bitmap_addr = low_room(bitmap_addr, bitmap_size + 2 * PAGE_SIZE + KERNEL_HEAP_INITIAL_SIZE);
+    if (bitmap_addr > kernel_end) kernel_end = bitmap_addr - 1;
     page_bitmap = (uint32_t *)P2V(bitmap_addr);
     memset(page_bitmap, 0, bitmap_size);
 
@@ -217,6 +278,14 @@ void memory_init(uint32_t mem_upper, uint32_t reserved_end)
         uint32_t init_end = (uint32_t)((V2P((void *)heap_end) + PAGE_SIZE - 1) / PAGE_SIZE);
         if (init_end > total_pages) init_end = total_pages;
         for (uint32_t i = bitmap_end / PAGE_SIZE; i < init_end; i++) {
+            page_bitmap[i / 32] |= (1 << (i % 32));
+            used_pages++;
+        }
+        /* what the firmware keeps between the pieces is nobody's */
+        for (uint32_t i = init_end, r = 0; lo_nranges && i < total_pages; i++) {
+            uint64_t a = (uint64_t)i * PAGE_SIZE;
+            for (r = 0; r < (uint32_t)lo_nranges; r++) if (a >= lo_ranges[r].base && a < lo_ranges[r].base + lo_ranges[r].len) break;
+            if (r < (uint32_t)lo_nranges) { i = (uint32_t)((lo_ranges[r].base + lo_ranges[r].len) / PAGE_SIZE) - 1; continue; }
             page_bitmap[i / 32] |= (1 << (i % 32));
             used_pages++;
         }

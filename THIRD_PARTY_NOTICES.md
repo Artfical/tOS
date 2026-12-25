@@ -32,7 +32,7 @@ GPL-licensed code in the tree (its licence texts are kept next to it):
 | WhiteSur icon theme (Vince Liuice) — the desktop's app icons | GPL-3.0 | `third_party/whitesur-icons/` | third_party/whitesur-icons/COPYING, third_party/whitesur-icons/README.tOS |
 | htop (inspiration only: no htop code is in tOS) | GPL-2.0-only | `third_party/htop/` | third_party/htop/LICENSE |
 
-Tools used to build tOS but not part of it: GCC, GNU binutils, GRUB (`grub-mkrescue`, GPL-3.0), xorriso.
+Tools used to build tOS but not part of it: GCC, GNU binutils, GRUB (`grub-mkrescue`, GPL-3.0; its boot loader starts the disc, and an installed disk on UEFI computers), xorriso.
 
 ## Licence texts
 

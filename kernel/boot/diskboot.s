@@ -1,6 +1,6 @@
 /* The boot code of a disk tOS is installed on (BIOS). tFS leaves its first block (4 KB) alone, and this is in it:
  *
- *   sector 0      the master boot record: loads the seven sectors behind it. Its partition table has one entry, for the whole of the file system.
+ *   sector 0      the master boot record: loads the seven sectors behind it. Its partition table is for UEFI (diskboot.c).
  *   sectors 1-6   finds the memory, reads the system files and the kernel, and starts the kernel as GRUB does (Multiboot 1)
  *   sector 7      what to read, written by kernel/core/diskboot.c:
  *                 0 "tOSBOOT1", 8 load address, 12 initrd bytes, 16 kernel bytes, 20 blocks in all, 24 sum of their 32-bit words,

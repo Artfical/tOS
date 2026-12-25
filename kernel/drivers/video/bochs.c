@@ -429,6 +429,8 @@ int bochs_set_mode(bochs_device_t *dev, int width, int height, int bpp)
     bochs_write_reg(VBE_DISPI_INDEX_VIRT_WIDTH, (uint16_t)width);
     bochs_write_reg(VBE_DISPI_INDEX_VIRT_HEIGHT, (uint16_t)height);
     bochs_write_reg(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED);
+    inb(0x3DA); inb(0x3BA);
+    outb(0x3C0, 0x20);                   /* the picture is on: a BIOS leaves it so, UEFI does not */
     uint16_t got_x = bochs_read_reg(VBE_DISPI_INDEX_XRES);
     uint16_t got_y = bochs_read_reg(VBE_DISPI_INDEX_YRES);
     uint16_t got_bpp = bochs_read_reg(VBE_DISPI_INDEX_BPP);

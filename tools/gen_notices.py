@@ -93,7 +93,7 @@ def main():
     for name, lic, where, files in GPL:
         out.append(f"| {name} | {lic} | `{where}` | {files} |")
     out.append("")
-    out.append("Tools used to build tOS but not part of it: GCC, GNU binutils, GRUB (`grub-mkrescue`, GPL-3.0), xorriso.\n")
+    out.append("Tools used to build tOS but not part of it: GCC, GNU binutils, GRUB (`grub-mkrescue`, GPL-3.0; its boot loader starts the disc, and an installed disk on UEFI computers), xorriso.\n")
     out.append("## Licence texts\n")
     seen = set()
     for name, ver, url, lic, where, what, changes, files in COMPONENTS:
@@ -143,7 +143,7 @@ def write_html():
              "<table><tr><th>Component</th><th>Licence</th><th>Licence files</th></tr>")
     for name, lic, where, files in GPL:
         h.append(f"<tr><td>{esc(name)}<br><small><code>{esc(where)}</code></small></td><td>{esc(lic)}</td><td>{inline(files)}</td></tr>")
-    h.append("</table><p class=note>Tools used to build tOS but not part of it: GCC, GNU binutils, GRUB (GPL-3.0), xorriso.</p>")
+    h.append("</table><p class=note>Tools used to build tOS but not part of it: GCC, GNU binutils, GRUB (GPL-3.0; its boot loader starts the disc, and an installed disk on UEFI computers), xorriso.</p>")
     h.append("<h2>Licence texts</h2>")
     seen = set()
     for name, ver, url, lic, where, what, changes, files in COMPONENTS:

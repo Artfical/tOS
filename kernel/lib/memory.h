@@ -40,6 +40,11 @@ uint64_t alloc_user_page(void);                      /* a program's page: above 
 void free_physical_page(uint64_t addr);             /* with page_ref_inc: drops one owner */
 int  page_ref_inc(uint64_t addr);                    /* one more owner (fork); 0 = ok */
 int  page_is_shared(uint64_t addr);
+void memory_note_low(uint64_t base, uint64_t len);   /* the same below 4 GB (before memory_init): with UEFI there are holes in it */
+int  memory_low_range(int i, uint64_t *base, uint64_t *len);
+void memory_note_acpi(uint64_t base, uint64_t len);  /* what the firmware keeps for ACPI */
+int  memory_acpi_range(int i, uint64_t *base, uint64_t *len);
+uint32_t memory_low_top(void);                       /* KB up to the end of the last one, 0 = none noted */
 void memory_note_high(uint64_t base, uint64_t len);  /* the boot loader's map: memory above 4 GB (before paging_init) */
 void memory_high_init(void);                         /* after paging_init: it can be given out */
 int  memory_high_range(int i, uint64_t *base, uint64_t *len);   /* what was noted; 0 = no more */

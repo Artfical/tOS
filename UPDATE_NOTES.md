@@ -1,15 +1,12 @@
-# Sound on most computers, and tOS installs on VMware's disks
+# tOS starts on UEFI computers
 
-## sound | Added
-- HD Audio sound cards: most PCs since 2005, VMware and VirtualBox.
-- The Ensoniq AudioPCI, the other sound card VMware gives its machines. It was tried with QEMU's ES1370; the ES1371 in VMware is set up differently, and that part could not be tried here.
+## startup | Added
+- The disc and a USB stick made from it start with UEFI as well as with a BIOS. Secure Boot has to be off.
+- An installed disk starts by itself with UEFI too. The same disk works with both. A disk installed by an earlier version gets this after the update: log in and leave the computer on for a few minutes.
+- Shut Down turns the computer off. Until now it only showed that it was safe to do so by hand.
 
-## sound | Fixed
-- Sound on AC97 cards (VirtualBox's usual one) crackled: small gaps, many a second. It is even now.
-- Opening the media player no longer resets the card while something else plays.
-
-## disks | Added
-- SCSI disks on the controllers VMware offers: LSI Logic, LSI Logic SAS and Paravirtual. The disk was not seen before. tOS installs on them and starts from them without the disc. This was tried with the SAS and the Paravirtual one; the parallel LSI Logic speaks the same language as the SAS one, but there was none here to try it with.
-
-## network | Added
-- The network cards E1000e (82574L) and vmxnet3, which VMware gives newer machines.
+## startup | Fixed
+- tOS uses all of the memory on computers whose firmware keeps parts of it for itself.
+- tOS starts about 5 seconds sooner: a test of the clock that was meant to be temporary ran at every start.
+- The clock that times animations and waiting is exact on every start. On a busy virtual machine it could be off.
+- `sleep` in the Terminal waits as long as it is told. It was over too soon.

@@ -10,6 +10,8 @@ typedef struct {
     char oemid[6];
     uint8_t revision;
     uint32_t rsdt_addr;
+    uint32_t length;            /* from revision 2 on */
+    uint64_t xsdt_addr;
 } __attribute__((packed)) acpi_rsdp_t;
 typedef struct {
     char signature[4];
@@ -24,21 +26,11 @@ typedef struct {
 } __attribute__((packed)) acpi_sdt_t;
 typedef struct {
     acpi_sdt_t header;
-    uint32_t entries[];
-} __attribute__((packed)) acpi_rsdt_t;
-typedef struct {
-    acpi_sdt_t header;
-    uint8_t hardware_id;
-    uint8_t flags;
-    uint32_t evt_block_addr;
-    uint32_t ctl_block_addr;
-} __attribute__((packed)) acpi_fadt_t;
-typedef struct {
-    acpi_sdt_t header;
     uint32_t lapic_addr;
     uint32_t flags;
 } __attribute__((packed)) acpi_madt_t;
 int acpi_init(void);
 void *acpi_find_table(const char *signature);
+void *acpi_nth_table(const char *signature, int n);     /* 0 = there are not so many */
 uint32_t acpi_get_lapic_addr(void);
 #endif

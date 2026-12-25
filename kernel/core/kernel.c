@@ -111,7 +111,7 @@ static void parse_multiboot2(uint32_t mb_info_addr, uint32_t *mem_upper, uint32_
             struct multiboot2_tag_mmap *mmap = (struct multiboot2_tag_mmap *)tag;
             struct multiboot2_mmap_entry *entry = mmap->entries;
             while ((uintptr_t)entry < (uintptr_t)tag + tag->size) {
-                if (entry->type == 1 && entry->addr >= 0x100000000ULL) memory_note_high(entry->addr, entry->len);
+                if (entry->type == 1) { memory_note_low(entry->addr, entry->len); memory_note_high(entry->addr, entry->len); }
                 if (entry->type == 1 && entry->addr < 0x100000000ULL && entry->len > *mem_upper * 1024ULL) {
                     uint64_t end = entry->addr + entry->len;
                     if (end > *mem_upper * 1024ULL) {
@@ -145,15 +145,17 @@ static void parse_multiboot1(uint32_t mb_info_addr, uint32_t *mem_upper, uint32_
         *mem_upper = info[2];
     }
 
-    if (flags & (1 << 6)) {                       /* the memory map: what is above 4 GB */
+    if (flags & (1 << 6)) {                       /* the memory map: what is above 4 GB, and the pieces below */
         const uint8_t *e = (const uint8_t *)P2V(info[12]), *end = e + info[11];
         while (e + 24 <= end) {
             uint32_t size, type;
             uint64_t addr, len;
             memcpy(&size, e, 4); memcpy(&addr, e + 4, 8); memcpy(&len, e + 12, 8); memcpy(&type, e + 20, 4);
-            if (type == 1 && addr >= 0x100000000ULL) memory_note_high(addr, len);
+            if (type == 1) { memory_note_low(addr, len); memory_note_high(addr, len); }
+            if (type == 3 || type == 4) memory_note_acpi(addr, len);
             e += size + 4;
         }
+        if (memory_low_top() > *mem_upper) *mem_upper = memory_low_top();
     }
 
     if (flags & (1 << 3)) {
@@ -215,38 +217,6 @@ void kernel_main(uint32_t magic, uint32_t mb_info_addr)
      * count fake ticks too. See debugmon_calibrate_tsc(). */
     debugmon_calibrate_tsc();
     bootsplash_progress(5);
-
-    {
-        /* Temporary boot-time self-check: print the calibrated TSC
-         * frequency, then busy-wait for 100 more *real* hardware ticks
-         * (ground truth, still unambiguous — scheduler hasn't taken
-         * over IDT gate 32 yet) and compare that ~1000ms against what
-         * debugmon_uptime_ms()'s TSC arithmetic reports over the same
-         * span. A silent calibration failure (falling back to the old
-         * yield-driven fast clock, or bad tsc_per_ms) is otherwise
-         * invisible except as network commands mysteriously failing
-         * fast. */
-        uint32_t tpm = debugmon_get_tsc_per_ms();
-        uint32_t t0_ground = debugmon_get_tick_count();
-        uint32_t t0_tsc = debugmon_uptime_ms();
-        while (debugmon_get_tick_count() - t0_ground < 100) { }
-        uint32_t t1_tsc = debugmon_uptime_ms();
-
-        char line[96]; int lp = 0;
-        char nb[12]; int ni;
-        const char *p1 = "[DBG] tsc_per_ms=";
-        while (*p1) line[lp++] = *p1++;
-        ni = 11; nb[11] = 0; { uint32_t v = tpm; if (v==0) nb[--ni]='0'; else while (v>0 && ni>0){nb[--ni]='0'+v%10; v/=10;} }
-        while (nb[ni]) line[lp++] = nb[ni++];
-        const char *p2 = " ground_truth_ms=1000 tsc_measured_ms=";
-        while (*p2) line[lp++] = *p2++;
-        ni = 11; nb[11] = 0; { uint32_t v = t1_tsc - t0_tsc; if (v==0) nb[--ni]='0'; else while (v>0 && ni>0){nb[--ni]='0'+v%10; v/=10;} }
-        while (nb[ni]) line[lp++] = nb[ni++];
-        line[lp++] = '\n';
-        line[lp] = '\0';
-        terminal_writestring(line);
-        klog_write(line);
-    }
 
     pcspkr_init();
 
