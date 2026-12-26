@@ -58,6 +58,14 @@ int main(int argc, char **argv)
     time_t now = time(0); put("fresh", "x"); check(!stat("fresh", &st) && st.st_mtime >= now - 3 && st.st_mtime <= now + 3, "a new file's time");
     struct timespec tv[2] = { { 1500000000, 0 }, { 1500000000, 0 } }; check(!utimensat(AT_FDCWD, "fresh", tv, 0) && !stat("fresh", &st) && st.st_mtime == 1500000000, "a time that is set");
 
+    int a1 = open("len", O_RDWR | O_CREAT, 0644), a2 = open("len", O_RDWR); char z[9000]; memset(z, 1, sizeof z);
+    check(!ftruncate(a1, 1536) && !fstat(a2, &st) && st.st_size == 1536 && pwrite(a2, "abc", 3, 512) == 3 && pread(a1, z, 512, 1024) == 512 && !z[0] && !z[511] && pread(a1, z, 9, 510) == 9 && !memcmp(z, "\0\0abc\0\0\0", 9), "a file is made longer");
+    check(!ftruncate(a1, 20) && !ftruncate(a1, 5000) && pread(a2, z, 9000, 0) == 5000 && !z[512] && !z[4999], "shorter and longer again: zeros");
+    check(pwrite(a1, "end", 3, 300000) == 3 && !fstat(a2, &st) && st.st_size == 300003 && pread(a2, z, 9000, 291003) == 9000 && !z[0] && !memcmp(z + 8997, "end", 3), "a write behind the end lands where it should");
+    check(lseek(a1, 400000, SEEK_SET) == 400000 && read(a1, z, 5) == 0 && write(a1, "x", 1) == 1 && !fstat(a1, &st) && st.st_size == 400001, "seek behind the end, then write");
+    put("len", "new"); check(!fstat(a1, &st) && st.st_size == 3 && pread(a1, z, 9, 0) == 3 && !memcmp(z, "new", 3), "O_TRUNC empties the file that others have open");
+    close(a1); close(a2); a1 = open("len", O_RDONLY); check(ftruncate(a1, 0) == -1 && errno == EINVAL && has("len", "new"), "a file open for reading keeps its length"); close(a1);
+
     double t0 = ms(); mkdir("many", 0755); int m = 900, lost = 0;
     for (int i = 0; i < m; i++) { snprintf(b, sizeof b, "many/a_long_enough_name_%d.dll", i); if (symlink("../file", b)) lost++; }
     double t1 = ms(); for (int k = 0; k < 2; k++) for (int i = 0; i < m; i++) { snprintf(b, sizeof b, "many/a_long_enough_name_%d.dll", i); if (stat(b, &st) || st.st_size != 3) lost++; }

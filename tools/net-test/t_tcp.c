@@ -9,6 +9,7 @@ uint8_t net_mac[6] = {0x52,0x54,0,0x12,0x34,0x56}; uint32_t net_ip, net_gateway,
 uint32_t fake_now_ms;
 void (*nic_send)(void *, int); int (*nic_poll)(uint8_t *, int);
 static uint8_t frames[64][1600]; static int frame_len[64]; static int nframes;
+int ip_loop_enqueue(const uint8_t *p, int l) { (void)p; (void)l; return 0; } int ip_loop_poll(void) { return 0; } int net_poll(void) { return 0; }
 void nic_transmit(void *d, int l) { if (nframes < 64 && l <= 1600) { memcpy(frames[nframes], d, l); frame_len[nframes] = l; nframes++; } }
 int arp_resolve(uint32_t ip, uint8_t *mac) { (void)ip; memset(mac, 0xAA, 6); return 0; }
 void arp_handle(uint8_t *d, int l) { (void)d; (void)l; }

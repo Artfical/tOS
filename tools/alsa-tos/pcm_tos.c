@@ -4,7 +4,8 @@
  * into what the card takes (nearest-neighbour-free: a linear resampler).
  *
  * The write to /dev/dsp waits until the sound card has room, which is what paces the program: the plugin says every frame it was
- * given has been played at once.
+ * given has been played at once. With TOS_ALSA_REALPOS=1 (Wine, whose clock is the position of the sound) it says what has really been played, which
+ * tOS tells since 0.9.188 (SNDCTL_DSP_GETODELAY); programs that poll the descriptor and expect room afterwards should not ask for that.
  *
  *   gcc -shared -fPIC -DPIC -O2 pcm_tos.c -o libasound_module_pcm_tos.so -lasound -lm */
 #include <alsa/asoundlib.h>
@@ -29,6 +30,8 @@ typedef struct {
     double phase;                  /* resampling: where the next output frame is, in input frames after `last` */
     float last[2];                 /* the last input frame, as floats */
     int have_last;
+    int real;                      /* TOS_ALSA_REALPOS, and tOS can say it */
+    snd_pcm_uframes_t played;      /* it only goes forward */
 } tos_t;
 
 static FILE *dbglog;
@@ -48,7 +51,7 @@ static void dlog(const char *fmt, ...)
 #define DBG(...) dlog(__VA_ARGS__)
 static int tos_start(snd_pcm_ioplug_t *io) { (void)io; DBG("%ld start (transfers so far %lu)\n", ms_now(), n_transfer); return 0; }
 static int tos_stop(snd_pcm_ioplug_t *io) { (void)io; DBG("%ld stop (transfers %lu, pointer calls %lu)\n", ms_now(), n_transfer, n_pointer); return 0; }
-static int tos_prepare(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; t->hw = 0; t->have_last = 0; DBG("prepare rate %u channels %u format %d period %lu buffer %lu\n", io->rate, io->channels, (int)io->format, (unsigned long)io->period_size, (unsigned long)io->buffer_size); return 0; }
+static int tos_prepare(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; t->hw = 0; t->played = 0; t->have_last = 0; DBG("prepare rate %u channels %u format %d period %lu buffer %lu\n", io->rate, io->channels, (int)io->format, (unsigned long)io->period_size, (unsigned long)io->buffer_size); return 0; }
 static int tos_drain(snd_pcm_ioplug_t *io) { tos_t *t = io->private_data; DBG("%ld drain\n", ms_now()); ioctl(t->fd, 0x5001 /* SNDCTL_DSP_SYNC: what waits in the card's buffer is played */, 0); return 0; }
 
 static snd_pcm_sframes_t tos_pointer(snd_pcm_ioplug_t *io)
@@ -56,6 +59,18 @@ static snd_pcm_sframes_t tos_pointer(snd_pcm_ioplug_t *io)
     tos_t *t = io->private_data;
     n_pointer++;
     if (n_pointer <= 3 || n_pointer % 20000 == 0) DBG("%ld pointer call %lu: hw %lu\n", ms_now(), n_pointer, (unsigned long)t->hw);
+    if (t->real) {
+        int bytes = 0;
+        const int lead = 3840 * 4;                                      /* 80 ms of what waits count as played: the program writes that much earlier, and a slow machine has no gaps */
+        snd_pcm_uframes_t was = t->played;
+        if (ioctl(t->fd, 0x80045017u, &bytes) == 0 && bytes >= 0) {
+            bytes = bytes > lead ? bytes - lead : 0;
+            snd_pcm_uframes_t wait = (snd_pcm_uframes_t)((unsigned long long)(bytes / 4) * io->rate / 48000u);
+            if (t->hw > wait && t->hw - wait > t->played) t->played = t->hw - wait;
+            if (t->played - was >= io->buffer_size) t->played = was + io->buffer_size - 1;      /* (a whole buffer at once looks like no movement to ALSA: the rest next time) */
+        }
+        return (snd_pcm_sframes_t)(t->played % io->buffer_size);
+    }
     return (snd_pcm_sframes_t)(t->hw % io->buffer_size);
 }
 
@@ -172,6 +187,7 @@ SND_PCM_PLUGIN_DEFINE_FUNC(tos)
     t->fd = open("/dev/dsp", O_WRONLY);
     if (t->fd < 0) { int e = -errno; dbg("open /dev/dsp failed", e); free(t); return e; }
     dbg("opened /dev/dsp fd", t->fd);
+    { const char *rp = getenv("TOS_ALSA_REALPOS"); int b; t->real = rp && *rp == '1' && ioctl(t->fd, 0x80045017u, &b) == 0; }
     t->nullfd = open("/dev/null", O_WRONLY);
     t->io.version = SND_PCM_IOPLUG_VERSION;
     t->io.name = "tOS sound";

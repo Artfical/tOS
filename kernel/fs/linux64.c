@@ -2166,7 +2166,8 @@ void linux64_syscall(registers_t *r)
         case 255: ret = 0; break;                                              /* inotify_rm_watch */
         case 291: ret = call32(329, a, 0, 0, 0, 0, 0, r); break;               /* epoll_create1 */
         case 213: ret = call32(329, 0, 0, 0, 0, 0, 0, r); break;               /* epoll_create (the size is ignored) */
-        case 191: case 192: case 193: ret = (uint64_t)-95; break;              /* getxattr, lgetxattr, fgetxattr: no extended attributes (EOPNOTSUPP; Wine asks for DOS attributes) */
+        case 188: case 189: case 190: case 191: case 192: case 193: case 194: case 195: case 196: case 197: case 198: case 199:
+            ret = (uint64_t)-95; break;                                        /* setxattr, getxattr, listxattr, removexattr and theirs: no extended attributes (EOPNOTSUPP; Wine asks for DOS attributes) */
         case 292: ret = call32(330, a, b, c, 0, 0, 0, r); break;               /* dup3 */
         case 293: ret = call32(331, a, b, 0, 0, 0, 0, r); break;               /* pipe2 */
         case 295: case 296: {                                                  /* preadv, pwritev */

@@ -24,7 +24,9 @@ tOS starts with two file systems:
 - **ramfs**, at `/`: the root, held in memory. What is only in memory is gone after a restart.
 - **tFS**, at `/mnt`: tOS's own on-disk file system. It has 4 KB blocks, a bitmap for free space, small files stored inside the inode, and indirect and double-indirect blocks for big files. It is mounted when a disk with tFS is found. The source is at [git.artfical.com/Artfical/tfs](https://git.artfical.com/Artfical/tfs).
 
-The root file system and your packages live in memory, so a machine that installs a lot needs enough of it (give a virtual machine `-m 2048` or more).
+When you start tOS from the ISO without installing it, the root file system and your packages live in memory, so a machine that installs a lot needs enough of it (give a virtual machine `-m 2048` or more). On an installed system they are on the disk.
+
+tFS keeps the blocks that are asked for again and again in memory (4 MB), and reads neighbouring blocks together. The code of programs and libraries is kept in memory once, however many programs use it, and is let go when memory gets short (from 0.9.188 on).
 
 ## Disk file systems
 
@@ -87,10 +89,11 @@ sudo chown alice notes.txt
 
 ## Links, times and open files
 
-- **Symbolic links** work everywhere, including relative ones. `ls` shows the link, `rm` removes the link and not what it points to.
+- **Symbolic links** work in the root file system and, from 0.9.188 on, on tFS (an installed system's disk), including relative ones and ones that lead from one file system to another. `ls` shows the link, `rm` removes the link and not what it points to.
 - Files keep their **modification time**; `touch` sets it to now and Linux programs such as `make`, `tar` and `rsync` use it.
 - A file that is **deleted while a program has it open** stays usable until the program closes it.
 - Several descriptors for one open file (from `dup` or `fork`) **share its position**.
+- A program can make a file **shorter or longer** (`ftruncate`), or write behind its end; what lies between reads as zeros and takes no room on tFS (from 0.9.188 on).
 - Files larger than 2 GB are not supported: programs get a clear error.
 
 ## Related

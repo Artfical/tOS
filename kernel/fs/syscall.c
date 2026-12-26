@@ -1343,6 +1343,12 @@ static int dsp_ioctl(uint32_t req, uint64_t arg)
     int one = 1;
     switch (req) {
     case 0x5000: case 0x5001: case 0x5008: audio_stream_flush(); return 0;                       /* RESET, SYNC, POST */
+    case 0x80045017u: {                                           /* GETODELAY: bytes that wait to be played */
+        if (!user_wr_ok(arg, 4)) return -EFAULT;
+        int32_t v = (int32_t)(audio_stream_queued(0) * 4u);
+        memcpy((void *)(uintptr_t)arg, &v, 4);
+        return 0;
+    }
     case 0x5002: case 0x5003: case 0x5004: case 0x5005: case 0x5006: case 0x5007: case 0x500A: case 0x500E: case 0x500F:
     case 0xC0045002u: case 0xC0045003u: case 0xC0045004u: case 0xC0045005u: case 0xC0045006u: case 0xC004500Au: case 0x8004500Bu: case 0x8004500Fu: case 0x800C500Cu: {
         if (!user_wr_ok(arg, 4)) return -EFAULT;
@@ -1358,7 +1364,9 @@ static int dsp_ioctl(uint32_t req, uint64_t arg)
         }
         if (req == 0x800C500Cu) {                                 /* GETOSPACE: fragments, fragment size, in all, bytes */
             if (!user_wr_ok(arg, 16)) return -EFAULT;
-            int32_t b[4] = { 4, 6144, 4, 24576 };
+            uint32_t room;
+            uint32_t all = audio_stream_queued(&room) + room;
+            int32_t b[4] = { (int32_t)(room * 4u / 6144u), 6144, (int32_t)(all * 4u / 6144u), (int32_t)(room * 4u) };
             memcpy((void *)(uintptr_t)arg, b, 16);
             return 0;
         }

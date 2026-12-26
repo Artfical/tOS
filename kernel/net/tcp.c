@@ -73,6 +73,7 @@ typedef struct {
     int      accept_queue[4];
     int      accept_head;
     int      accept_tail;
+    int      local_only;        /* listens on 127.0.0.1: only this machine's programs reach it */
 
     /* Set by tcp_handle()'s RST branch so tcp_connect2() can tell
      * "the peer actively refused" apart from "no reply arrived" --
@@ -160,12 +161,18 @@ static void rx_put(tcp_sock_t *s, int off, const uint8_t *data, int len)
 }
 
 /* what the program takes out of the ring */
-static int rx_take(tcp_sock_t *s, uint8_t *dst, int max)
+static int rx_look(tcp_sock_t *s, uint8_t *dst, int max)
 {
     int n = s->rx_len < max ? s->rx_len : max;
     int first = s->rx_cap - s->rx_head < n ? s->rx_cap - s->rx_head : n;
     memcpy(dst, s->rx_buf + s->rx_head, (size_t)first);
     if (first < n) memcpy(dst + first, s->rx_buf, (size_t)(n - first));
+    return n;
+}
+
+static int rx_take(tcp_sock_t *s, uint8_t *dst, int max)
+{
+    int n = rx_look(s, dst, max);
     s->rx_head = (s->rx_head + n) % s->rx_cap;
     s->rx_len -= n;
     if (s->rx_len == 0 && s->ooo_n == 0) s->rx_head = 0;
@@ -628,6 +635,8 @@ int tcp_listen(int fd, uint16_t port)
     return 0;
 }
 
+void tcp_listen_local(int fd) { tcp_sock_t *s = get_sock(fd); if (s) s->local_only = 1; }
+
 int tcp_accept(int fd)
 {
     tcp_sock_t *s = get_sock(fd);
@@ -869,6 +878,7 @@ void tcp_handle(ip_hdr_t *ip_hdr, void *pkt, int len)
             if (!socks[i].used) continue;
             if (socks[i].state != TCP_LISTEN) continue;
             if (socks[i].src_port != dst_port) continue;
+            if (socks[i].local_only && !ip_is_loopback(ip_hdr->src_ip)) continue;
 
             /* Backlog full: drop the SYN. The 4-entry accept queue used to
              * be overwritten instead, orphaning the earlier half-open
@@ -1174,6 +1184,14 @@ int tcp_rx_ready(int fd)
     if (s->rx_len > 0) return s->rx_len;
     if (s->rx_closed || s->state == TCP_CLOSED || s->got_rst) return -1;
     return 0;
+}
+
+/* the same as tcp_recv_nb, but what is there stays there */
+int tcp_peek(int fd, uint8_t *buf, int max_len)
+{
+    tcp_sock_t *s = get_sock(fd);
+    if (s && s->rx_len > 0) return rx_look(s, buf, max_len);
+    return !s || s->rx_closed || s->state == TCP_CLOSED || s->got_rst ? 0 : TCP_ERR_RECV_TIMEOUT;
 }
 
 /* what is there now: >0 bytes, 0 the end, TCP_ERR_RECV_TIMEOUT nothing yet */

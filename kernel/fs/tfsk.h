@@ -17,6 +17,7 @@
 #define TFSK_ROOT_INODE     2
 #define TFSK_MAX_NAME       255
 #define TFSK_MAX_FDS        512
+#define TFSK_FILE_MAX       0x7FFFFFFFu
 #define TFSK_CACHE_BLOCKS   1024       /* 4 MB */
 #define TFSK_CACHE_WAYS     4          /* places a block may be in: with one, two blocks that are asked for in turn put each other out every time */
 #define TFSK_RUN_BLOCKS     32         /* read at once, at most */
@@ -139,6 +140,7 @@ int tfsk_vfs_open(tfsk_t *fs, const char *path, int flags);
 int tfsk_vfs_close(tfsk_t *fs, int fd);
 int tfsk_vfs_read(tfsk_t *fs, int fd, void *buf, uint32_t size);
 int tfsk_vfs_write(tfsk_t *fs, int fd, const void *buf, uint32_t size);
+int tfsk_vfs_truncate(tfsk_t *fs, int fd, uint32_t size);
 int tfsk_vfs_lseek(tfsk_t *fs, int fd, uint32_t offset, int whence);
 int tfsk_vfs_readdir(tfsk_t *fs, const char *path, vfs_entry_t *entries, int max);
 int tfsk_vfs_mkdir(tfsk_t *fs, const char *path, uint32_t mode);

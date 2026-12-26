@@ -141,10 +141,52 @@ static void link_step(void)
 }
 #endif
 
+#ifndef OLD
+/* another length (ftruncate), or a write somewhere: in the middle, or behind the end, which leaves a hole that reads as zeros */
+static void length_step(void)
+{
+    int i = pick(0);
+    if (i < 0) return;
+    int fd = ops->open(ctx, node[i].path, VFS_RDWR), other = rnd(2) ? ops->open(ctx, node[i].path, VFS_RDWR) : -1;
+    if (fd < 0) DIE("open %s", node[i].path);
+    for (int n = 1 + (int)rnd(4); n > 0; n--) {
+        uint32_t was = node[i].size, to = rnd(3) ? some_size() : rnd(4) ? was / 2 + rnd(was + 200) : was / 4096 * 4096;
+        if (rnd(2)) {
+            if (total - was + to >= limit) continue;
+            if (ops->truncate(ctx, fd, to) != 0) continue;       /* (full: it is what it was) */
+            node[i].data = realloc(node[i].data, to + 1);
+            if (to > was) memset(node[i].data + was, 0, to - was);
+            node[i].size = to; total = total - was + to;
+        } else {
+            static uint8_t b[200000];
+            uint32_t len = 1 + rnd(rnd(2) ? 100 : sizeof(b)), end = to + len;
+            if (total + end >= limit) continue;
+            for (uint32_t k = 0; k < len; k++) b[k] = (uint8_t)(rs >> (k % 24)) ^ (uint8_t)k;
+            int use = other >= 0 && rnd(2) ? other : fd;
+            if (ops->lseek(ctx, use, to, 0) != (int)to) DIE("a place behind the end of %s", node[i].path);
+            int w = ops->write(ctx, use, b, len);
+            vfs_entry_t e;
+            if (ops->stat(ctx, node[i].path, &e) != 0) DIE("stat %s", node[i].path);
+            uint32_t now = w > 0 && to + (uint32_t)w > was ? to + (uint32_t)w : was;
+            if (w == (int)len ? e.size != now : e.size < was || e.size > (was > end ? was : end)) DIE("%s: %u bytes after a write of %d at %u, was %u", node[i].path, e.size, w, to, was);
+            node[i].data = realloc(node[i].data, e.size + 1);
+            if (e.size > was) memset(node[i].data + was, 0, e.size - was);
+            if (w > 0) memcpy(node[i].data + to, b, (uint32_t)w);
+            node[i].size = e.size; total = total - was + e.size;
+        }
+    }
+    ops->lseek(ctx, fd, 0, 0);
+    compare(i, fd, "another length:");
+    if (other >= 0) ops->close(ctx, other);
+    ops->close(ctx, fd);
+}
+#endif
+
 static void step(void)
 {
     char p[120];
 #ifndef OLD
+    if (rnd(8) == 0) { length_step(); return; }
     if (rnd(14) == 0) { link_step(); return; }
     if (rnd(40) == 0) { run_step(); return; }
 #endif
@@ -241,6 +283,10 @@ static void faulty_step(void)
         if (fd < 0) return;
         ops->lseek(ctx, fd, 0, 2);
         for (uint32_t i = 0, n = rnd(12) ? rnd(4) : 90; i <= n; i++) { memset(b, (int)rs, sizeof(b)); ops->write(ctx, fd, b, 1 + rnd(65536)); }
+        for (uint32_t i = rnd(4); i-- > 0;) {
+            if (rnd(2)) ops->truncate(ctx, fd, rnd(3) ? some_size() : rnd(3000));
+            else { ops->lseek(ctx, fd, some_size(), 0); ops->write(ctx, fd, b, 1 + rnd(65536)); }
+        }
         if (rnd(4) == 0) ops->unlink(ctx, p);
         ops->close(ctx, fd);
     }

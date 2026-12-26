@@ -427,8 +427,51 @@ static int tfsk_is_open(tfsk_t *fs, uint32_t ino)
     return 0;
 }
 
-/* The inode, which no folder names any more, and its blocks are free. On a volume whose check found something odd (version 1) the blocks stay taken:
- * one of them might be another file's too. */
+/* Gives back what the table names from the `from`-th block it reaches on (level 2: a table of tables), and with from = 0 the table itself. A table that
+ * stays is written without them first. t: room for level + 1 blocks */
+static void cut_table(tfsk_t *fs, release_t *r, uint32_t blk, int level, uint32_t from, uint32_t *t)
+{
+    const uint32_t per = TFSK_BLOCK_SIZE / 4, each = level == 2 ? per : 1;
+    uint32_t first = from / each;
+    if (!blk || first >= per || tfsk_block_read(fs, blk, t) != 0) return;
+    if (first * each < from) {                           /* this one of its tables stays, in part */
+        if (t[first]) cut_table(fs, r, t[first], 1, from - first * each, t + per);
+        first++;
+    }
+    if (from) {
+        uint32_t *left = t + per, any = 0;
+        memcpy(left, t, TFSK_BLOCK_SIZE);
+        for (uint32_t i = first; i < per; i++) { any |= left[i]; left[i] = 0; }
+        if (!any || tfsk_block_write(fs, blk, left) != 0) return;
+    }
+    for (uint32_t i = first; i < per; i++) {
+        if (!t[i]) continue;
+        if (level == 2) cut_table(fs, r, t[i], 1, 0, t + per);
+        else release(fs, r, t[i]);
+    }
+    if (!from) release(fs, r, blk);
+}
+
+/* The blocks of the file as `in` has it, from the keep-th on, are free; the inode on the disk does not point at them any more. On a volume whose check
+ * found something odd (version 1) they stay taken: one of them might be another file's too. */
+static void free_blocks(tfsk_t *fs, const tfsk_inode_t *in, uint32_t keep)
+{
+    const uint32_t per = TFSK_BLOCK_SIZE / 4, one = TFSK_DIRECT_BLOCKS, two = one + per;
+    release_t *r = fs->sb.version >= TFSK_VERSION ? kcalloc(1, sizeof(*r)) : 0;
+    uint32_t *t = r ? kcalloc(3, TFSK_BLOCK_SIZE) : 0;
+    if (t) {
+        if (in->size > TFSK_INLINE_MAX) for (uint32_t i = keep; i < TFSK_DIRECT_BLOCKS; i++) release(fs, r, in->u.ptr.direct[i]);
+        cut_table(fs, r, in->indirect, 1, keep > one ? keep - one : 0, t);
+        cut_table(fs, r, in->double_indirect, 2, keep > two ? keep - two : 0, t);
+        release_flush(fs, r);
+        fs->bmp_valid = 0;                               /* the allocator reads it afresh */
+        fs->sb.free_blocks += r->n;
+        free(t);
+    }
+    if (r) free(r);
+}
+
+/* the inode, which no folder names any more, and its blocks are free */
 static void tfsk_drop(tfsk_t *fs, uint32_t ino)
 {
     tfsk_inode_t in;
@@ -437,29 +480,7 @@ static void tfsk_drop(tfsk_t *fs, uint32_t ino)
     gone.link_count = 0; gone.size = 0; gone.blocks = 0; gone.indirect = 0; gone.double_indirect = 0;
     memset(&gone.u, 0, sizeof(gone.u));
     if (tfsk_inode_write(fs, ino, &gone) < 0) return;    /* it points at nothing before what it pointed at is free */
-    release_t *r = fs->sb.version >= TFSK_VERSION ? kcalloc(1, sizeof(*r)) : 0;
-    uint32_t *t = r ? kcalloc(2, TFSK_BLOCK_SIZE) : 0;
-    if (t) {
-        const uint32_t per = TFSK_BLOCK_SIZE / 4;
-        if (in.size > TFSK_INLINE_MAX) for (int i = 0; i < TFSK_DIRECT_BLOCKS; i++) release(fs, r, in.u.ptr.direct[i]);
-        if (in.indirect && tfsk_block_read(fs, in.indirect, t) == 0) {
-            for (uint32_t i = 0; i < per; i++) release(fs, r, t[i]);
-            release(fs, r, in.indirect);
-        }
-        if (in.double_indirect && tfsk_block_read(fs, in.double_indirect, t) == 0) {
-            for (uint32_t k = 0; k < per; k++) {
-                if (!t[k] || tfsk_block_read(fs, t[k], t + per) != 0) continue;
-                for (uint32_t i = 0; i < per; i++) release(fs, r, t[per + i]);
-                release(fs, r, t[k]);
-            }
-            release(fs, r, in.double_indirect);
-        }
-        release_flush(fs, r);
-        fs->bmp_valid = 0;                               /* the allocator reads it afresh */
-        fs->sb.free_blocks += r->n;
-        free(t);
-    }
-    if (r) free(r);
+    free_blocks(fs, &in, 0);
     tfsk_inode_free(fs, ino);
 }
 
@@ -613,9 +634,10 @@ static int tfsk_read_data(tfsk_t *fs, tfsk_inode_t *inode, void *buf, uint32_t s
         uint32_t phys;
 
         if (find_block(fs, inode, blk_idx, &phys) < 0) break;
-        if (phys == 0 || phys >= fs->sb.total_blocks) break;
+        if (phys >= fs->sb.total_blocks || (phys == 0 && (inode->mode & (TFSK_FT_DIR << 12)))) break;
         uint32_t chunk = TFSK_BLOCK_SIZE - blk_off, whole = (size - done) / TFSK_BLOCK_SIZE;
         if (chunk > size - done) chunk = size - done;
+        if (phys == 0) { memset((char *)buf + done, 0, chunk); done += chunk; continue; }       /* never written: zeros */
 
         /* Neighbours are read at once, into memory of our own: buf may be a program's, and writing there may bring in a page of another file (run_busy). */
         if (fs->run && !fs->run_busy && blk_off == 0 && whole > 1) {
@@ -649,8 +671,77 @@ static int tfsk_read_data(tfsk_t *fs, tfsk_inode_t *inode, void *buf, uint32_t s
     return done;
 }
 
+/* The file is `to` bytes long from now on (longer than it was): what lies between reads as zeros. Blocks are taken when something is written to them. */
+static int tfsk_grow(tfsk_t *fs, tfsk_inode_t *inode, uint32_t to)
+{
+    uint32_t at = inode->size;
+    uint8_t b[TFSK_BLOCK_SIZE];
+    if (to <= TFSK_INLINE_MAX) {
+        memset(inode->u.inline_data + at, 0, to - at);
+        inode->size = to;
+        return 0;
+    }
+    if (at <= TFSK_INLINE_MAX) {                         /* it leaves the inode (see tfsk_write_data) */
+        int blk = 0;
+        memset(b, 0, sizeof(b));
+        memcpy(b, inode->u.inline_data, at);
+        if (at && ((blk = tfsk_block_alloc(fs)) < 0 || tfsk_block_write(fs, (uint32_t)blk, b) < 0)) return -1;
+        memset(&inode->u, 0, sizeof(inode->u));
+        inode->u.ptr.direct[0] = (uint32_t)blk;
+        at = TFSK_BLOCK_SIZE;
+    }
+    while (at < to) {                                    /* blocks it has already behind its end hold what was there once */
+        uint32_t idx = at / TFSK_BLOCK_SIZE, off = at % TFSK_BLOCK_SIZE, n = TFSK_BLOCK_SIZE - off, phys;
+        if (idx >= TFSK_DIRECT_BLOCKS && !inode->indirect && !inode->double_indirect) break;
+        if (n > to - at) n = to - at;
+        if (find_block(fs, inode, idx, &phys) < 0) return -1;
+        if (phys && phys < fs->sb.total_blocks) {
+            if (tfsk_block_read(fs, phys, b) < 0) return -1;
+            memset(b + off, 0, n);
+            if (tfsk_block_write(fs, phys, b) < 0) return -1;
+        }
+        at += n;
+    }
+    inode->size = to;
+    inode->blocks = (to + TFSK_BLOCK_SIZE - 1) / TFSK_BLOCK_SIZE;
+    return 0;
+}
+
+/* the file is exactly `to` bytes long; 0 = ok, -1 = it is what it was */
+static int tfsk_truncate(tfsk_t *fs, uint32_t ino, uint32_t to)
+{
+    tfsk_inode_t in, was;
+    if (to > TFSK_FILE_MAX || tfsk_inode_read(fs, ino, &in) < 0 || (in.mode & (TFSK_FT_DIR << 12))) return -1;
+    was = in;
+    if (to > in.size && tfsk_grow(fs, &in, to) < 0) return -1;
+    in.mtime = in.atime = tfsk_time();
+    if (to >= was.size || was.size <= TFSK_INLINE_MAX) {
+        in.size = to;
+        return tfsk_inode_write(fs, ino, &in) < 0 ? -1 : 0;
+    }
+    uint32_t keep = (to + TFSK_BLOCK_SIZE - 1) / TFSK_BLOCK_SIZE;
+    if (to <= TFSK_INLINE_MAX) {                         /* small enough for the inode */
+        uint8_t small[TFSK_INLINE_MAX];
+        memset(small, 0, sizeof(small));
+        if (to && tfsk_read_data(fs, &was, small, to, 0) != (int)to) return -1;
+        memset(&in.u, 0, sizeof(in.u));
+        memcpy(in.u.inline_data, small, TFSK_INLINE_MAX);
+        keep = 0;
+    } else for (uint32_t i = keep; i < TFSK_DIRECT_BLOCKS; i++) in.u.ptr.direct[i] = 0;
+    if (keep <= TFSK_DIRECT_BLOCKS) in.indirect = 0;
+    if (keep <= TFSK_DIRECT_BLOCKS + TFSK_BLOCK_SIZE / 4) in.double_indirect = 0;
+    in.size = to;
+    in.blocks = keep;
+    if (tfsk_inode_write(fs, ino, &in) < 0) return -1;   /* it is shorter before what lay behind is free */
+    free_blocks(fs, &was, keep);
+    fs->sb_pending++;                                    /* (the free count: when the file is closed) */
+    return 0;
+}
+
 static int tfsk_write_data(tfsk_t *fs, tfsk_inode_t *inode, const void *buf, uint32_t size, uint32_t offset)
 {
+    if (offset > TFSK_FILE_MAX || size > TFSK_FILE_MAX - offset) return -1;
+    if (size && offset > inode->size && tfsk_grow(fs, inode, offset) < 0) return -1;
     if (inode->size <= TFSK_INLINE_MAX && offset + size <= TFSK_INLINE_MAX) {
         memcpy(inode->u.inline_data + offset, buf, size);
         if (offset + size > inode->size) inode->size = offset + size;
@@ -993,24 +1084,7 @@ int tfsk_vfs_open(tfsk_t *fs, const char *path, int flags)
         if ((int)ino < 0) { serial_write("tfsk: open: creat failed\n"); return -1; }
     } else if (flags & VFS_TRUNC) {
         tfsk_inode_t old;
-        if (tfsk_inode_read(fs, ino, &old) == 0 && !(old.mode & (TFSK_FT_DIR << 12)) && old.size > 0) {
-            char parent_path[TFSK_MAX_NAME];
-            char name_buf[TFSK_MAX_NAME];
-            tfsk_split_path(path, parent_path, name_buf);
-            uint32_t p_ino;
-            if (tfsk_walk(fs, parent_path, &p_ino) < 0 || tfsk_unlink(fs, p_ino, name_buf) < 0) return -1;
-            int n = tfsk_creat(fs, p_ino, name_buf);
-            if (n < 0) return -1;
-            ino = (uint32_t)n;
-            tfsk_inode_t fresh;
-            if (tfsk_inode_read(fs, ino, &fresh) == 0) {
-                fresh.uid = old.uid;
-                fresh.gid = old.gid;
-                fresh.mode = old.mode;
-                fresh.flags = old.flags;
-                tfsk_inode_write(fs, ino, &fresh);
-            }
-        }
+        if (tfsk_inode_read(fs, ino, &old) == 0 && !(old.mode & (TFSK_FT_DIR << 12)) && old.size > 0 && tfsk_truncate(fs, ino, 0) < 0) return -1;
     }
 
     for (int i = 0; i < TFSK_MAX_FDS; i++) {
@@ -1070,11 +1144,17 @@ int tfsk_vfs_lseek(tfsk_t *fs, int fd, uint32_t offset, int whence)
     tfsk_inode_t inode;
     if (tfsk_inode_read(fs, fs->fds[fd].ino, &inode) < 0) return -1;
 
-    if (whence == 0) fs->fds[fd].offset = offset;
-    else if (whence == 1) fs->fds[fd].offset += offset;
-    else if (whence == 2) fs->fds[fd].offset = inode.size + offset;
-    if (fs->fds[fd].offset > inode.size) fs->fds[fd].offset = inode.size;
-    return fs->fds[fd].offset;
+    if (whence == 1) offset += fs->fds[fd].offset;
+    else if (whence == 2) offset += inode.size;
+    if (offset > TFSK_FILE_MAX) return -1;               /* (also: before the start) */
+    fs->fds[fd].offset = offset;                         /* may be behind the end: a write there leaves a hole */
+    return (int)offset;
+}
+
+int tfsk_vfs_truncate(tfsk_t *fs, int fd, uint32_t size)
+{
+    if (fd < 0 || fd >= TFSK_MAX_FDS || !fs->fds[fd].used) return -1;
+    return tfsk_truncate(fs, fs->fds[fd].ino, size);
 }
 
 static uint32_t tfsk_posix_mode(const tfsk_inode_t *in)
@@ -1639,6 +1719,11 @@ static int tfsk_lseek_stub(void *ctx, int fd, uint32_t offset, int whence)
     return tfsk_vfs_lseek((tfsk_t *)ctx, fd, offset, whence);
 }
 
+static int tfsk_truncate_stub(void *ctx, int fd, uint32_t size)
+{
+    return tfsk_vfs_truncate((tfsk_t *)ctx, fd, size);
+}
+
 static int tfsk_readdir_stub(void *ctx, const char *path, vfs_entry_t *entries, int max)
 {
     return tfsk_vfs_readdir((tfsk_t *)ctx, path, entries, max);
@@ -1672,6 +1757,7 @@ void tfsk_mount_vfs(tfsk_t *fs, const char *mount_point)
     tfsk_vfs_ops.read    = tfsk_read_stub;
     tfsk_vfs_ops.write   = tfsk_write_stub;
     tfsk_vfs_ops.lseek   = tfsk_lseek_stub;
+    tfsk_vfs_ops.truncate = tfsk_truncate_stub;
     tfsk_vfs_ops.readdir = tfsk_readdir_stub;
     tfsk_vfs_ops.mkdir   = tfsk_mkdir_stub;
     tfsk_vfs_ops.unlink  = tfsk_unlink_stub;

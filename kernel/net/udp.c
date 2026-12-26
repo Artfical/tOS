@@ -3,19 +3,28 @@
 #include "net.h"
 #include "string.h"
 #include "memory.h"
+#include "scheduler.h"
 #include "wgtun.h"
+
+typedef struct dgram {
+    struct dgram *next;
+    int      len;
+    uint32_t src_ip;
+    uint16_t src_port;
+    uint8_t  data[];
+} dgram_t;
 
 typedef struct {
     int      used;
     uint16_t port;
-    int      has_data;
-    uint8_t *data;
-    int      len;
-    uint32_t src_ip;
-    uint16_t src_port;
+    dgram_t *first, *last;                  /* what came and was not taken yet */
+    uint32_t bytes;
+    int      local_only;                    /* bound to 127.0.0.1: only this machine's programs reach it */
 } udp_socket_t;
 
-#define UDP_SOCKETS 16
+#define UDP_SOCKETS 64
+#define UDP_QUEUE   (256u * 1024u)          /* bytes that wait for one socket at most (with DGRAM_COST for each); what comes then is lost, as UDP may be */
+#define DGRAM_COST  256u
 static udp_socket_t udp_sockets[UDP_SOCKETS];
 
 void udp_init(void)
@@ -24,74 +33,87 @@ void udp_init(void)
         udp_sockets[i].used = 0;
 }
 
-int udp_listen(uint16_t port, uint8_t *resp, int max_len, uint32_t *src_ip, uint16_t *src_port)
+static udp_socket_t *of_port(uint16_t port)
 {
-    int idx = -1;
-    for (int i = 0; i < UDP_SOCKETS; i++) {
-        if (!udp_sockets[i].used) continue;
-        if (udp_sockets[i].port == port && udp_sockets[i].has_data) {
-            idx = i;
-            break;
-        }
-    }
-    if (idx < 0) return -1;
+    for (int i = 0; i < UDP_SOCKETS; i++) if (udp_sockets[i].used && udp_sockets[i].port == port) return &udp_sockets[i];
+    return 0;
+}
 
-    int n = udp_sockets[idx].len;
-    if (n > max_len) n = max_len;
-    memcpy(resp, udp_sockets[idx].data, n);
-    if (src_ip) *src_ip = udp_sockets[idx].src_ip;
-    if (src_port) *src_port = udp_sockets[idx].src_port;
-    free(udp_sockets[idx].data);
-    udp_sockets[idx].has_data = 0;
-    udp_sockets[idx].data = 0;
+static dgram_t *take_first(udp_socket_t *u)
+{
+    dgram_t *d = u->first;
+    if (!d) return 0;
+    u->first = d->next;
+    if (!u->first) u->last = 0;
+    u->bytes -= (uint32_t)d->len + DGRAM_COST;
+    return d;
+}
+
+static int udp_get(uint16_t port, uint8_t *resp, int max_len, uint32_t *src_ip, uint16_t *src_port, int keep)
+{
+    task_preempt_disable();
+    udp_socket_t *u = of_port(port);
+    dgram_t *d = u ? keep ? u->first : take_first(u) : 0;
+    int n = -1;
+    if (d) {
+        n = d->len < max_len ? d->len : max_len;
+        memcpy(resp, d->data, (size_t)n);
+        if (src_ip) *src_ip = d->src_ip;
+        if (src_port) *src_port = d->src_port;
+    }
+    task_preempt_enable();
+    if (d && !keep) free(d);
     return n;
 }
+
+int udp_listen(uint16_t port, uint8_t *resp, int max_len, uint32_t *src_ip, uint16_t *src_port) { return udp_get(port, resp, max_len, src_ip, src_port, 0); }
+int udp_peek(uint16_t port, uint8_t *resp, int max_len, uint32_t *src_ip, uint16_t *src_port) { return udp_get(port, resp, max_len, src_ip, src_port, 1); }
 
 /* a datagram waiting on the port? (without taking it) */
 int udp_has_data(uint16_t port)
 {
-    for (int i = 0; i < UDP_SOCKETS; i++)
-        if (udp_sockets[i].used && udp_sockets[i].port == port && udp_sockets[i].has_data) return udp_sockets[i].len;
-    return -1;
+    task_preempt_disable();
+    udp_socket_t *u = of_port(port);
+    int n = u && u->first ? u->first->len : -1;
+    task_preempt_enable();
+    return n;
 }
 
-int udp_port_open(uint16_t port)
+int udp_port_open(uint16_t port) { return of_port(port) != 0; }
+
+static void empty(udp_socket_t *u)
 {
-    for (int i = 0; i < UDP_SOCKETS; i++)
-        if (udp_sockets[i].used && udp_sockets[i].port == port) return 1;
-    return 0;
+    task_preempt_disable();
+    dgram_t *d = u->first;
+    u->first = u->last = 0;
+    u->bytes = 0;
+    task_preempt_enable();
+    while (d) { dgram_t *n = d->next; free(d); d = n; }
 }
 
 void udp_close(uint16_t port)
 {
-    for (int i = 0; i < UDP_SOCKETS; i++) {
-        if (udp_sockets[i].used && udp_sockets[i].port == port) {
-            if (udp_sockets[i].data) free(udp_sockets[i].data);
-            udp_sockets[i].data = 0;
-            udp_sockets[i].has_data = 0;
-            udp_sockets[i].used = 0;
-        }
-    }
+    udp_socket_t *u = of_port(port);
+    if (!u) return;
+    empty(u);
+    u->used = 0;
 }
 
 int udp_open(uint16_t port)
 {
-    /* There is no udp_close(), so callers that open the same port again
-     * (every dns_resolve() does) used to burn one of the 4 sockets each
-     * time until none were left. Reuse the existing one. */
-    for (int i = 0; i < UDP_SOCKETS; i++)
-        if (udp_sockets[i].used && udp_sockets[i].port == port) return i;
+    udp_socket_t *u = of_port(port);
+    if (u) return (int)(u - udp_sockets);                /* the one there is (dns_resolve() opens the same port again and again) */
     for (int i = 0; i < UDP_SOCKETS; i++) {
-        if (!udp_sockets[i].used) {
-            udp_sockets[i].used = 1;
-            udp_sockets[i].port = port;
-            udp_sockets[i].has_data = 0;
-            udp_sockets[i].data = 0;
-            return i;
-        }
+        if (udp_sockets[i].used) continue;
+        memset(&udp_sockets[i], 0, sizeof(udp_sockets[i]));
+        udp_sockets[i].port = port;
+        udp_sockets[i].used = 1;
+        return i;
     }
     return -1;
 }
+
+void udp_local_only(uint16_t port) { udp_socket_t *u = of_port(port); if (u) u->local_only = 1; }
 
 /* The UDP checksum over the IPv4 pseudo-header (addresses in network order as they sit in the
  * packet) and the segment. Everything is read a byte at a time: the pseudo-header used to be a
@@ -173,23 +195,24 @@ void udp_handle(ip_hdr_t *ip, void *pkt, int len)
         return;
     }
 
-    for (int i = 0; i < UDP_SOCKETS; i++) {
-        if (udp_sockets[i].used && udp_sockets[i].port == dst_port) {
-            /* One queued datagram per socket: a second one used to
-             * overwrite .data without freeing it, leaking a buffer per
-             * packet for as long as the sender kept flooding. Drop it. */
-            if (udp_sockets[i].has_data) return;
-            uint8_t *copy = (uint8_t *)malloc(data_len > 0 ? (size_t)data_len : 1);
-            if (!copy) return;
-            memcpy(copy, (uint8_t *)pkt + sizeof(udp_hdr_t), (size_t)data_len);
-            udp_sockets[i].data = copy;
-            udp_sockets[i].len = data_len;
-            udp_sockets[i].has_data = 1;
-            udp_sockets[i].src_ip = ip->src_ip;
-            udp_sockets[i].src_port = ntohs(udp->src_port);
-            return;
-        }
+    udp_socket_t *u = of_port(dst_port);
+    if (!u || (u->local_only && !ip_is_loopback(ip->src_ip)) || u->bytes + (uint32_t)data_len + DGRAM_COST > UDP_QUEUE) return;
+    dgram_t *d = malloc(sizeof(*d) + (size_t)data_len);
+    if (!d) return;
+    d->next = 0;
+    d->len = data_len;
+    d->src_ip = ip->src_ip;
+    d->src_port = ntohs(udp->src_port);
+    memcpy(d->data, (uint8_t *)pkt + sizeof(udp_hdr_t), (size_t)data_len);
+    task_preempt_disable();
+    int there = u->used && u->port == dst_port;
+    if (there) {
+        if (u->last) u->last->next = d; else u->first = d;
+        u->last = d;
+        u->bytes += (uint32_t)data_len + DGRAM_COST;
     }
+    task_preempt_enable();
+    if (!there) free(d);
 }
 
 /* Read-only query API for Network Monitor */
@@ -199,7 +222,7 @@ int udp_get_sockets(udp_sock_info_t *out, int max)
     for (i = 0; i < UDP_SOCKETS && n < max; i++) {
         if (!udp_sockets[i].used) continue;
         out[n].port     = udp_sockets[i].port;
-        out[n].has_data = udp_sockets[i].has_data;
+        out[n].has_data = udp_sockets[i].first != 0;
         n++;
     }
     return n;

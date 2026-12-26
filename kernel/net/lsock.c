@@ -22,6 +22,7 @@
 
 #define E_AGAIN        11
 #define E_ADDRINUSE    98
+#define E_ADDRNOTAVAIL 99
 #define E_NOENT        2
 #define E_PIPE         32
 #define E_INVAL        22
@@ -50,6 +51,7 @@ typedef struct {
     int      err;               /* SO_ERROR, positive, until read */
     int      shut_wr;
     uint16_t lport;             /* UDP: the local port (0 until it sends or binds) */
+    uint32_t laddr;             /* the address it was bound to; 0 = any */
     uint32_t peer_ip;
     uint16_t peer_port;
     int      peer_set;
@@ -219,16 +221,19 @@ int lsock_bind(int s, const uint8_t *addr, uint32_t len)
     uint32_t ip; uint16_t port;
     int r = parse_addr(addr, len, &ip, &port);
     if (r < 0) return r;
+    if (ip && ip != net_ip && !ip_is_loopback(ip) && ip != 0xFFFFFFFFu && (ip & 0xF0) != 0xE0) return -E_ADDRNOTAVAIL;
     if (k->stream) {                      /* TCP: the port a listen() will use (0: a free one) */
         if (k->lport) return -E_INVAL;
         static uint16_t next_port = 40000;
         k->lport = port ? port : next_port++;
+        k->laddr = ip;
         return 0;
     }
     if (k->lport) return -E_INVAL;
-    if (!port) return udp_port(k);
-    if (udp_open(port) < 0) return -E_NOBUFS;
-    k->lport = port;
+    if (!port) { r = udp_port(k); if (r < 0) return r; }
+    else { if (udp_open(port) < 0) return -E_NOBUFS; k->lport = port; }
+    k->laddr = ip;
+    if (ip_is_loopback(ip)) udp_local_only(k->lport);
     return 0;
 }
 
@@ -249,6 +254,7 @@ int lsock_listen(int s, int backlog)
     int t = tcp_socket();
     if (t < 0) return -E_NOBUFS;
     if (tcp_listen(t, k->lport) != 0) { tcp_release(t); return -E_INVAL; }
+    if (ip_is_loopback(k->laddr)) tcp_listen_local(t);
     k->tcp = t;
     k->listening = 1;
     return 0;
@@ -427,18 +433,14 @@ int lsock_recv(int s, uint8_t *buf, uint32_t len, uint8_t *from, uint32_t *froml
     if (k->stream) {
         if (k->connecting) { int r = lsock_connect_check(s); if (r < 0) return r == -E_INPROGRESS ? -E_AGAIN : r; }
         if (k->tcp < 0) return k->err ? -k->err : -E_NOTCONN;
-        if (peek) {
-            int n = tcp_rx_ready(k->tcp);
-            return n > 0 ? 0 : n < 0 ? 0 : -E_AGAIN;    /* MSG_PEEK: whether, not what */
-        }
-        int n = tcp_recv_nb(k->tcp, buf, (int)len);
+        int n = peek ? tcp_peek(k->tcp, buf, (int)len) : tcp_recv_nb(k->tcp, buf, (int)len);
         if (n == TCP_ERR_RECV_TIMEOUT) return -E_AGAIN;
         if (n > 0 && from && fromlen) put_addr(from, fromlen, k->peer_ip, k->peer_port);
         return n;
     }
     if (!k->lport) return -E_AGAIN;
     uint32_t ip = 0; uint16_t port = 0;
-    int n = udp_listen(k->lport, buf, (int)len, &ip, &port);
+    int n = peek ? udp_peek(k->lport, buf, (int)len, &ip, &port) : udp_listen(k->lport, buf, (int)len, &ip, &port);
     if (n < 0) return -E_AGAIN;
     if (from && fromlen) put_addr(from, fromlen, ip, port);
     return n;
@@ -531,7 +533,7 @@ int lsock_name(int s, int peer, uint8_t *addr, uint32_t *len)
     }
     uint16_t port = k->lport;
     if (k->stream && k->tcp >= 0) tcp_local(k->tcp, &port);
-    put_addr(addr, len, k->peer_set && ip_is_loopback(k->peer_ip) ? ip_loopback_addr() : net_ip, port);
+    put_addr(addr, len, k->peer_set ? ip_is_loopback(k->peer_ip) ? ip_loopback_addr() : net_ip : k->laddr, port);       /* (not connected: what it was bound to) */
     return 0;
 }
 

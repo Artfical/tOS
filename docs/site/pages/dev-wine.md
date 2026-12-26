@@ -1,5 +1,5 @@
 title: Wine (Windows programs)
-lede: Wine 10 runs Windows programs on tOS: console programs, windowed programs on the X server, and .msi installers. This page shows how to install it, run a program and install a package, and what does not work.
+lede: Wine 10 runs 64-bit and 32-bit Windows programs on tOS: console programs, windowed programs on the X server, sound, and .msi installers. This page shows how to install it, run a program and install a package, and what does not work.
 ---
 ## Install
 
@@ -7,7 +7,7 @@ lede: Wine 10 runs Windows programs on tOS: console programs, windowed programs 
 sudo tpkg install wine
 ```
 
-`wine` brings what it needs: the `xorg` package (a window is drawn on the X server: `tos-x`) and `busybox`. It is large: 50 MB to download, 145 MB unpacked, and tOS keeps installed packages in memory, so give tOS 2 GB or more. It needs tOS 0.9.183 or newer.
+`wine` brings what it needs: the `xorg` package (a window is drawn on the X server: `tos-x`), `alsa-lib` (sound) and `busybox`. It is large: 90 MB to download, 295 MB unpacked. When tOS runs from the ISO its packages are in memory, so give it 3 GB or more; on an installed system they are on the disk. It needs tOS 0.9.188 or newer.
 
 ## Run a program
 
@@ -30,10 +30,12 @@ Every time Wine starts, it first runs its own start-up (`wineboot`: services and
 
 | Part | Support |
 |---|---|
-| Programs | 64-bit Windows programs and console programs; `cmd`, `notepad`, `regedit`, `msiexec`, `winecfg` and the rest of Wine's own programs |
+| Programs | 64-bit and 32-bit Windows programs, with windows or in the console; `cmd`, `notepad`, `regedit`, `msiexec`, `winecfg` and the rest of Wine's own programs |
 | Installers | `msiexec` and `.msi` packages (a 32-bit installer puts its files in `Program Files (x86)`) |
 | Windows | Drawn on the X server (`tos-x`); fonts from Wine's own |
-| Not in this package | 32-bit programs (`.exe` built for 32 bits), sound, OpenGL, Direct3D and Vulkan (there is no GPU), printing, the Mono and Gecko add-ons (so .NET programs and the built-in web page control are missing) |
+| Sound | Through ALSA to the sound card (`waveOut`, `PlaySound`, and what is built on them) |
+| Network | Windows sockets, with events, `select` or window messages |
+| Not in this package | OpenGL, Direct3D and Vulkan (so most 3D games do not start), printing, the Mono and Gecko add-ons (so .NET programs and the built-in web page control are missing) |
 
 ## What was needed in tOS
 
@@ -41,9 +43,13 @@ Wine asks more of the kernel than most programs, so tOS grew for it (build 634):
 
 ## Status
 
-Tried in QEMU without hardware virtualisation, with package 10.0-4 on tOS 0.9.183: `cmd /c echo`, `ver` and `dir` give what they should, and Wine's Notepad opens in a window and takes text. Making the Wine folder and the first start take about a minute there; a console program after that starts in about 6 seconds. Programs from elsewhere and `.msi` installers have not been tried again since.
+Tried in QEMU without hardware virtualisation, with package 10.0-5 on tOS 0.9.188, started from the ISO and installed on a disk: small 64-bit and 32-bit programs, two seconds of sound from each (recorded and measured), the 7-Zip installer (`7z2409.msi`, 32-bit) and 7-Zip packing and testing an archive. Started from the ISO also: a 32-bit window with a button and a text field, and PuTTY (32-bit), which connects to an SSH server and shows its key. The first start, which makes the Wine folder, takes one to three minutes there; a console program after that starts in five to ten seconds. It has not been tried on a real computer. A program that is not in this list may work or not: Wine itself does not run everything.
 
 Before 0.9.183 Wine stopped while starting, most of the time. Two short messages in a row, each with a descriptor, were handed to Wine's server as one, so it dropped the connection; and a program could watch only 32 descriptors with `epoll`. `tools/linux-tests/scmorder.c` tests the first.
+
+tOS 0.9.187 and 0.9.188 added what this package needs: 32-bit code in 64-bit programs, symbolic links and files that change their length on an installed system's disk, looking at network data without taking it (`MSG_PEEK`), and the place of the sound that is really being played.
+
+A Wine folder made by an older package gets its 32-bit half the first time the new one runs; what you installed in it stays.
 
 ## Source and licence
 

@@ -139,6 +139,13 @@ int audio_stream_write(const int16_t *frames, uint32_t n)
     return ON_RING ? pcm_write(frames, n) : -1;
 }
 
+uint32_t audio_stream_queued(uint32_t *room)
+{
+    if (ON_RING) return pcm_queued(room);
+    if (room) *room = 0;
+    return 0;
+}
+
 void audio_stream_flush(void)
 {
     if (ON_RING) pcm_flush();

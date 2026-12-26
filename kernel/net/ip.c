@@ -44,13 +44,15 @@ int ip_loop_enqueue(const uint8_t *pkt, int len)
     return 0;
 }
 
+static void handle(uint8_t *data, int len, int loop);
+
 int ip_loop_poll(void)
 {
     if (loop_tail == loop_head) return 0;
     uint8_t *b = loopq[loop_tail].buf; int len = loopq[loop_tail].len;
     loopq[loop_tail].buf = 0;
     loop_tail = (loop_tail + 1) % LOOPQ;
-    ip_handle(b, len);
+    handle(b, len, 1);
     free(b);
     return 1;
 }
@@ -117,13 +119,16 @@ int ip_send(uint32_t dst_ip, uint8_t protocol, void *data, int len)
     return 0;
 }
 
-void ip_handle(uint8_t *data, int len)
+void ip_handle(uint8_t *data, int len) { handle(data, len, 0); }
+
+static void handle(uint8_t *data, int len, int loop)
 {
     if (len < (int)sizeof(ip_hdr_t)) return;
     ip_hdr_t *ip = (ip_hdr_t *)data;
     if ((ip->ver_ihl >> 4) != 4) return;
     int ihl = (ip->ver_ihl & 0x0F) * 4;
     if (ihl < 20 || len < ihl) return;
+    if (!loop && (ip_is_loopback(ip->dst_ip) || ip_is_loopback(ip->src_ip))) return;       /* 127.x never comes from a network */
     if (ip->dst_ip != net_ip && !ip_is_loopback(ip->dst_ip)) return;
 
     /* The header checksum covers the whole header including options, not

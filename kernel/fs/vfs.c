@@ -581,7 +581,7 @@ int vfs_ftruncate(int fd, uint32_t size)
 {
     if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
-    if (!m->ops || !m->ops->truncate) return -2;
+    if (!m->ops || !m->ops->truncate || (fd_table[fd].flags & 3) == VFS_RDONLY) return -2;
     int r = FS_CALL(m, m->ops->truncate(m->private_data, fd_table[fd].fd, size));
     filecache_changed(fd_table[fd].path, 0);
     return r;

@@ -20,6 +20,7 @@ extern int16_t pcm_ring[PCM_RING_FRAMES * 2];
 void pcm_attach(const pcm_card_t *card);
 int  pcm_write(const int16_t *frames, uint32_t n);          /* a program's sound: waits for room */
 void pcm_flush(void);
+uint32_t pcm_queued(uint32_t *room);                        /* frames written and not played yet; room: how many pcm_write takes without waiting */
 int  pcm_submit(const uint8_t *pcm8, uint32_t n);           /* 8-bit mono 22050 Hz: after what is queued, or mixed into it when much is */
 int  pcm_busy(void);
 void pcm_stop(void);

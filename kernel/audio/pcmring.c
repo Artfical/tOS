@@ -5,12 +5,14 @@
 #include "string.h"
 
 #define MASK      (PCM_RING_FRAMES - 1u)
-#define QUEUE     4608u                     /* a program is at most this far ahead of the sound (96 ms) */
+#define QUEUE     6144u                     /* a program is at most this far ahead of the sound (128 ms) */
 #define PREFILL   3072u                     /* the card starts when this much is there, or after 80 ms */
 #define NEARLY    2400u                     /* less than this is queued: the next piece of a song may come */
 #define SPARE     4800u                     /* a short sound leaves this much of the ring free */
 #define GUARD     256u                      /* just behind the card: it may still be reading there */
 #define TAIL      960u
+#define LATE      960u                      /* where a program goes on that came too late */
+#define STOP      24000u                    /* the card plays silence for half a second before it is stopped: a program that is a little late finds it running */
 
 int16_t pcm_ring[PCM_RING_FRAMES * 2] __attribute__((aligned(4096)));
 
@@ -20,6 +22,7 @@ static uint64_t rd, wr;                     /* frames played and written since t
 static uint64_t quiet;                      /* the ring is silent from wr up to here: all that has been played is, so a card stopped late repeats nothing */
 static uint64_t since;                      /* ms: the first frame came (FILLING), the card started (RUNNING) */
 static uint32_t last_pos;
+static int by_clock;                        /* the card does not say where it is */
 static uint32_t gain = 65536;
 
 /* (all of these with interrupts off) */
@@ -28,17 +31,19 @@ static void advance(void)
     if (state != RUNNING) return;
     uint32_t p = card->pos() & MASK, d = (p - last_pos) & MASK;
     if (d < PCM_RING_FRAMES / 4 * 3) { rd += d; last_pos = p; }      /* (more: it went back by a little) */
-    if (!rd) {                              /* a card that does not say where it is: by the clock */
+    if (!rd || by_clock) {
         uint64_t ms = debugmon_uptime_ms64() - since;
-        if (ms > 300) { rd = ms * 48u; last_pos = (uint32_t)rd & MASK; }
+        if (p) { if (by_clock) { by_clock = 0; last_pos = p; } }
+        else if (ms > 1000) { by_clock = 1; last_pos = 0; if (ms * 48u > rd) rd = ms * 48u; }
     }
-    if (rd >= wr + TAIL) { card->stop(); state = IDLE; }
+    if (rd >= wr + STOP) { card->stop(); state = IDLE; }
 }
 
 static void begin(void)
 {
     rd = wr = quiet = 0;
     last_pos = 0;
+    by_clock = 0;
     since = debugmon_uptime_ms64();
     state = FILLING;
 }
@@ -78,7 +83,7 @@ int pcm_write(const int16_t *src, uint32_t n)
         uint64_t f = irq_save();
         advance();
         if (state == IDLE) begin();
-        if (state == RUNNING && wr < rd) wr = rd + 240;              /* it came late */
+        if (state == RUNNING && wr < rd) wr = rd + LATE;              /* it came late */
         uint32_t queued = (uint32_t)(wr - rd), take = queued < QUEUE ? QUEUE - queued : 0;
         if (!take) {
             if (state == FILLING) go();
@@ -102,6 +107,16 @@ int pcm_write(const int16_t *src, uint32_t n)
     return 0;
 }
 
+uint32_t pcm_queued(uint32_t *room)
+{
+    uint64_t f = irq_save();
+    advance();
+    uint32_t q = state != IDLE && wr > rd ? (uint32_t)(wr - rd) : 0;
+    irq_restore(f);
+    if (room) *room = q < QUEUE ? QUEUE - q : 0;
+    return q;
+}
+
 void pcm_flush(void)
 {
     uint64_t f = irq_save();
@@ -116,7 +131,7 @@ int pcm_submit(const uint8_t *pcm8, uint32_t n)
     uint64_t f = irq_save();
     advance();
     if (state == IDLE) begin();
-    if (state == RUNNING && wr < rd) wr = rd + 240;
+    if (state == RUNNING && wr < rd) wr = rd + LATE;
     hush();
     uint64_t at = wr - rd > NEARLY ? rd + TAIL : wr, end = rd + PCM_RING_FRAMES - SPARE;
     for (uint32_t i = 0, frac = 0; i < n && at < end; at++) {
