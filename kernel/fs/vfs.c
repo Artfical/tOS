@@ -1,3 +1,4 @@
+#include "filecache.h"
 #include "vfs.h"
 #include "ramfs.h"
 #include "string.h"
@@ -52,6 +53,7 @@ typedef struct {
 } fd_entry_t;
 
 static mount_t mounts[VFS_MAX_MOUNTS];
+int *vfs_nofollow(void);
 static fd_entry_t fd_table[VFS_GLOBAL_FDS];
 static int mount_count = 0;
 static int next_fd = 3;
@@ -131,6 +133,7 @@ int vfs_unmount(const char *path)
             for (int f = 0; f < VFS_GLOBAL_FDS; f++) {
                 if (fd_table[f].used && fd_table[f].mount_idx == i) return -1;
             }
+            filecache_changed(mounts[i].path, 1);
             mounts[i].used = 0;
             mounts[i].ops = 0;
             mounts[i].private_data = 0;
@@ -149,6 +152,7 @@ int vfs_unmount_force(const char *path)
         if (!mounts[i].used || mounts[i].path_len == 0 || strcmp(mounts[i].path, abs)) continue;
         for (int f = 0; f < VFS_GLOBAL_FDS; f++)
             if (fd_table[f].used && fd_table[f].mount_idx == i) fd_table[f].used = 0;
+        filecache_changed(mounts[i].path, 1);
         mounts[i].used = 0;
         mounts[i].ops = 0;
         mounts[i].private_data = 0;
@@ -280,6 +284,77 @@ static int stat_abs(mount_t *m, const char *abs, vfs_entry_t *e)
     return rc;
 }
 
+/* ---------- the way to a file ---------- */
+
+#define LINKS_MAX 40
+
+/* Follows the first symbolic link on the way to path (absolute), rewriting it: the target may be on another file system. abs gets the path inside the
+ * mount that serves it. 1 = one was followed, 0 = there is none: *m is the mount (0 = none), -1 = the path became too long */
+static int follow_one(char *path, char *abs, int follow_last, mount_t **m)
+{
+    char target[VFS_NAME_LEN], tail[VFS_NAME_LEN];
+    int rest = 0;
+    strcpy(abs, path);
+    *m = resolve_mount(abs);
+    if (!*m || !(*m)->ops || !(*m)->ops->link) return 0;
+    if (FS_CALL(*m, (*m)->ops->link((*m)->private_data, strip_mount(abs, *m), follow_last, target, (int)sizeof(target), &rest)) != 1) return 0;
+    int len = (int)strlen(path);
+    if (rest > len) return 0;
+    strcpy(tail, path + len - rest);
+    int k = 0;                                               /* what is kept of path: the folder the link is in */
+    const char *t = target;
+    if (target[0] != '/') {
+        k = len - rest;
+        while (k > 0 && path[k - 1] != '/') k--;
+        while (k > 0 && path[k - 1] == '/') k--;
+        while (t[0] == '.' && (t[1] == '/' || !t[1] || (t[1] == '.' && (t[2] == '/' || !t[2])))) {     /* "../": there are no links in what is kept */
+            if (t[1] == '.') { while (k > 0 && path[k - 1] != '/') k--; while (k > 0 && path[k - 1] == '/') k--; t++; }
+            t++;
+            while (*t == '/') t++;
+        }
+    }
+    if (k + 1 + (int)strlen(t) + (int)strlen(tail) >= VFS_NAME_LEN) return -1;
+    path[k] = '/'; path[k + 1] = 0;
+    strcat(path, t);
+    strcat(path, tail);
+    squeeze_slashes(path);
+    return 1;
+}
+
+/* path (absolute) becomes the same place without symbolic links and without "..", abs its path inside the mount returned. follow_last = 0: a link as the
+ * last part is itself. 0 = there is no such place (links that go round, a path too long) */
+static mount_t *locate(char *path, char *abs, int follow_last)
+{
+    mount_t *m = 0;
+    for (int left = LINKS_MAX; left > 0;) {
+        int i = 0;
+        while (path[i] && !(path[i] == '/' && path[i + 1] == '.' && path[i + 2] == '.' && (path[i + 3] == '/' || !path[i + 3]))) i++;
+        if (!path[i]) {
+            int f = follow_one(path, abs, follow_last, &m);
+            if (f <= 0) return f < 0 ? 0 : m;
+            left--;
+            continue;
+        }
+        /* "..": the parent of the folder that is really there */
+        char head[VFS_NAME_LEN], tail[VFS_NAME_LEN];
+        strcpy(tail, path + i + 3);
+        memcpy(head, path, (size_t)i);
+        head[i] = 0;
+        int f = 0;
+        while (i && left > 0 && (f = follow_one(head, abs, 1, &m)) == 1) left--;
+        if (f) return 0;
+        int k = (int)strlen(head);
+        while (k > 0 && head[k - 1] != '/') k--;
+        while (k > 0 && head[k - 1] == '/') k--;
+        head[k] = 0;
+        if (k + (int)strlen(tail) + 2 > VFS_NAME_LEN) return 0;
+        strcpy(path, head);
+        strcat(path, tail);
+        if (!path[0]) strcpy(path, "/");
+    }
+    return 0;
+}
+
 static void parent_of(const char *abs, char *out)
 {
     int n = (int)strlen(abs);
@@ -362,9 +437,8 @@ int vfs_open(const char *path, int flags)
     denied_flag = 0;
     char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
     abspath_into(path, orig);
-    strcpy(abs, orig);
 
-    mount_t *m = resolve_mount(abs);
+    mount_t *m = locate(orig, abs, 1);
     if (!m || !m->ops || !m->ops->open) return -1;
 
     const char *sub = strip_mount(abs, m);
@@ -384,6 +458,7 @@ int vfs_open(const char *path, int flags)
     int fd = FS_CALL(m, m->ops->open(m->private_data, sub, flags));
     if (fd < 0) return -1;
     if (created) own_new(m, abs, 0);
+    if (flags & VFS_TRUNC) filecache_changed(abs, 0);
 
     for (int i = 0; i < VFS_GLOBAL_FDS; i++) {
         task_preempt_disable();                       /* (looking and taking in one go: another task may open a file at this moment) */
@@ -486,6 +561,7 @@ int vfs_write(int fd, const void *buf, uint32_t size)
     vfs_fd_hold(fd);
     if ((fd_table[fd].flags & VFS_APPEND) && m->ops->lseek) (void)FS_CALL(m, m->ops->lseek(m->private_data, fd_table[fd].fd, 0, VFS_SEEK_END));      /* O_APPEND: always at the end, also when another program wrote there since */
     int r = FS_CALL(m, m->ops->write(m->private_data, fd_table[fd].fd, buf, size));
+    filecache_changed(fd_table[fd].path, 0);
     vfs_fd_release(fd);
     return r;
 }
@@ -506,7 +582,9 @@ int vfs_ftruncate(int fd, uint32_t size)
     if (fd < 0 || fd >= VFS_GLOBAL_FDS || !fd_table[fd].used) return -1;
     mount_t *m = &mounts[fd_table[fd].mount_idx];
     if (!m->ops || !m->ops->truncate) return -2;
-    return FS_CALL(m, m->ops->truncate(m->private_data, fd_table[fd].fd, size));
+    int r = FS_CALL(m, m->ops->truncate(m->private_data, fd_table[fd].fd, size));
+    filecache_changed(fd_table[fd].path, 0);
+    return r;
 }
 
 int vfs_fd_get_path(int fd, char *buf, uint32_t size)
@@ -538,9 +616,9 @@ int vfs_getcwd(char *buf, uint32_t size)
 int vfs_readdir(const char *path, vfs_entry_t *entries, int max)
 {
     denied_flag = 0;
-    char abs[VFS_NAME_LEN];
-    abspath_into(path, abs);
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 1);
     if (!m || !m->ops || !m->ops->readdir) return -1;
     if (!may_access(m, abs, VFS_ACC_R)) return -1;
     if (procfs_is(abs)) { int pn = procfs_readdir(abs, entries, max); if (pn >= 0) return pn; }
@@ -552,9 +630,9 @@ int vfs_readdir(const char *path, vfs_entry_t *entries, int max)
 int vfs_mkdir(const char *path, uint32_t mode)
 {
     denied_flag = 0;
-    char abs[VFS_NAME_LEN];
-    abspath_into(path, abs);
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 0);
     if (!m || !m->ops || !m->ops->mkdir) return -1;
     if (!may_change_dir(m, abs)) return -1;
     int rc = FS_CALL(m, m->ops->mkdir(m->private_data, strip_mount(abs, m), mode));
@@ -568,8 +646,7 @@ int vfs_check_remove(const char *path)
     denied_flag = 0;
     char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
     abspath_into(path, orig);
-    strcpy(abs, orig);
-    mount_t *m = resolve_mount(abs);
+    mount_t *m = locate(orig, abs, 0);
     if (!m) return -1;
     if (!may_change_dir(m, abs) || !sticky_ok(m, abs)) return -1;
     if (perm_guard_system(orig, "delete") != 0) { denied_flag = 1; return -1; }
@@ -578,22 +655,35 @@ int vfs_check_remove(const char *path)
 
 int vfs_unlink(const char *path)
 {
-    char abs[VFS_NAME_LEN];
-    abspath_into(path, abs);
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 0);
     if (!m || !m->ops || !m->ops->unlink) return -1;
     if (vfs_check_remove(path) != 0) return -1;
+    filecache_changed(abs, 0);
     return FS_CALL(m, m->ops->unlink(m->private_data, strip_mount(abs, m)));
 }
 
 static int vfs_stat_abs(char *abs, vfs_entry_t *entry)
 {
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN];
+    strcpy(orig, abs);
+    mount_t *m = locate(orig, abs, !*vfs_nofollow());
     if (!m || !m->ops || !m->ops->stat) return -1;
     if (has_perms(m) && !auth_is_root() && !walk_ok(m, abs)) return -1;
     int rc = FS_CALL(m, m->ops->stat(m->private_data, strip_mount(abs, m), entry));
     if (rc == 0) synth_owner(m, entry);
     return rc;
+}
+
+int vfs_real(const char *path, char *abs, vfs_entry_t *entry)
+{
+    char orig[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 1);
+    memset(entry, 0, sizeof(*entry));
+    if (!m || !m->ops || !m->ops->stat || (has_perms(m) && !auth_is_root() && !walk_ok(m, abs))) return -1;
+    return FS_CALL(m, m->ops->stat(m->private_data, strip_mount(abs, m), entry));
 }
 
 /* is there a file here itself (not a command a /usr/bin name stands for) */
@@ -642,26 +732,26 @@ int vfs_rename(const char *old, const char *new_path)
     denied_flag = 0;
     char orig_old[VFS_NAME_LEN], abs_old[VFS_NAME_LEN], abs_new[VFS_NAME_LEN];
     abspath_into(old, orig_old);
-    strcpy(abs_old, orig_old);
-    abspath_into(new_path, abs_new);
     char orig_new[VFS_NAME_LEN];
-    strcpy(orig_new, abs_new);
-    mount_t *m = resolve_mount(abs_old);
+    abspath_into(new_path, orig_new);
+    mount_t *m = locate(orig_old, abs_old, 0);
     if (!m || !m->ops || !m->ops->rename) return -1;
-    mount_t *m2 = resolve_mount(abs_new);
+    mount_t *m2 = locate(orig_new, abs_new, 0);
     if (m != m2) return -1;
     if (!may_change_dir(m, abs_old) || !sticky_ok(m, abs_old) || !may_change_dir(m, abs_new)) return -1;
     if (perm_guard_system(orig_old, "move") != 0) return -1;
     if (vfs_exists(orig_new) && perm_guard_system(orig_new, "replace") != 0) return -1;
+    filecache_changed(abs_old, 1);
+    filecache_changed(abs_new, 1);
     return FS_CALL(m, m->ops->rename(m->private_data, strip_mount(abs_old, m), strip_mount(abs_new, m2)));
 }
 
 int vfs_symlink(const char *target, const char *path)
 {
     denied_flag = 0;
-    char abs[VFS_NAME_LEN];
-    abspath_into(path, abs);
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 0);
     if (!m || !m->ops || !m->ops->symlink) return -1;
     if (!may_change_dir(m, abs)) return -1;
     /* no own_new here: it chmods by path, and following the new link would chmod its target instead of the link */
@@ -672,9 +762,9 @@ int vfs_readlink(const char *path, char *buf, uint32_t size)
 {
     denied_flag = 0;
     if (!path || !buf) return -1;
-    char abs[VFS_NAME_LEN];
-    abspath_into(path, abs);
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 0);
     if (!m || !m->ops || !m->ops->readlink || !may_access(m, abs, VFS_ACC_R)) return -1;
     return FS_CALL(m, m->ops->readlink(m->private_data, strip_mount(abs, m), buf, size));
 }
@@ -685,7 +775,9 @@ int vfs_chmod(const char *path, uint32_t mode)
     char abs[VFS_NAME_LEN];
     abspath_into(path, abs);
     if (pty_node(abs, 0)) return 0;                   /* a terminal's owner and mode: nothing to keep */
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN];
+    strcpy(orig, abs);
+    mount_t *m = locate(orig, abs, 1);
     if (!m || !m->ops || !m->ops->setattr) return -1;
     vfs_entry_t e;
     if (stat_abs(m, abs, &e) != 0) return -1;
@@ -699,7 +791,9 @@ int vfs_chown(const char *path, uint32_t uid, uint32_t gid)
     char abs[VFS_NAME_LEN];
     abspath_into(path, abs);
     if (pty_node(abs, 0)) return 0;
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN];
+    strcpy(orig, abs);
+    mount_t *m = locate(orig, abs, 1);
     if (!m || !m->ops || !m->ops->setattr) return -1;
     vfs_entry_t e;
     if (stat_abs(m, abs, &e) != 0) return -1;
@@ -711,11 +805,20 @@ int vfs_chown(const char *path, uint32_t uid, uint32_t gid)
     return FS_CALL(m, m->ops->setattr(m->private_data, strip_mount(abs, m), VFS_KEEP, uid, gid));
 }
 
+int vfs_set_mtime(const char *path, uint32_t t)
+{
+    char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 1);
+    if (!m || !m->ops || !m->ops->set_mtime) return -1;
+    return FS_CALL(m, m->ops->set_mtime(m->private_data, strip_mount(abs, m), t));
+}
+
 int vfs_chmod_supported(const char *path)
 {
-    char abs[VFS_NAME_LEN];
-    abspath_into(path, abs);
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 1);
     return m && m->ops && m->ops->setattr;
 }
 
@@ -727,7 +830,9 @@ int vfs_access(const char *path, int want)
     {
         vfs_entry_t probe;
         char alias[VFS_NAME_LEN];
-        mount_t *m0 = resolve_mount(abs);
+        char orig[VFS_NAME_LEN];
+        strcpy(orig, abs);
+        mount_t *m0 = locate(orig, abs, 1);
         if (m0 && stat_abs(m0, abs, &probe) != 0 && proc_std_bin_alias(abs, alias, sizeof(alias)))
             return vfs_access(alias, want);     /* /usr/bin/ls: the ls command */
     }
@@ -749,9 +854,9 @@ int vfs_exists(const char *path)
 /* rmdir on the root file system (ramfs), also when the path goes through a bind mount (/tmp is one) */
 int vfs_rmdir_root(const char *path)
 {
-    char abs[VFS_NAME_LEN];
-    abspath_into(path, abs);
-    mount_t *m = resolve_mount(abs);
+    char orig[VFS_NAME_LEN], abs[VFS_NAME_LEN];
+    abspath_into(path, orig);
+    mount_t *m = locate(orig, abs, 0);
     if (!m || m->path_len > 1) return -1;                  /* the root mount is "/" itself */
     return ramfs_rmdir(abs);
 }

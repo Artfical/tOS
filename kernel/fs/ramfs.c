@@ -190,6 +190,34 @@ static int resolve_path_depth(const char *path, int follow_final, int depth)
     return cur;
 }
 
+/* the first symbolic link on the way (vfs_ops_t.link); following links inside of this file system is resolve_path's work too, for the kernel's own use */
+static int ramfs_link(const char *path, int follow_last, char *target, int cap, int *rest)
+{
+    uint32_t cur = 1;
+    int at = 0;
+    while (path[at] == '/') at++;
+    while (path[at]) {
+        char comp[RAMFS_NAME_LEN];
+        int n = 0;
+        while (path[at] && path[at] != '/') { if (n < RAMFS_NAME_LEN - 1) comp[n++] = path[at]; at++; }
+        comp[n] = 0;
+        int end = at;
+        while (path[at] == '/') at++;
+        if (name_eq(comp, ".")) continue;
+        cur = (uint32_t)find_child(cur, comp);
+        ramfs_inode_t *in = cur ? iget(cur) : 0;
+        if (!in) return 0;
+        if ((in->mode & S_IFMT) != S_IFLNK) continue;
+        if (!path[at] && !follow_last) return 0;
+        if (in->size < 2 || (int)in->size > cap || follow_link(cur, target, cap) != 0) return 0;
+        *rest = (int)strlen(path + end);
+        return 1;
+    }
+    return 0;
+}
+static int ramfs_link_stub(void *ctx, const char *path, int follow_last, char *target, int cap, int *rest) { (void)ctx; task_preempt_disable(); int rc = ramfs_link(path, follow_last, target, cap, rest); task_preempt_enable(); return rc; }
+static int ramfs_mtime_stub(void *ctx, const char *path, uint32_t t) { (void)ctx; return ramfs_set_mtime(path, t); }
+
 static int resolve_path(const char *path, int follow_final)
 {
     return resolve_path_depth(path, follow_final, 0);
@@ -282,6 +310,8 @@ void ramfs_mount_vfs(void)
     ops.symlink = ramfs_symlink_stub;
     ops.setattr = ramfs_setattr_stub;
     ops.readlink = ramfs_readlink_stub;
+    ops.link     = ramfs_link_stub;
+    ops.set_mtime = ramfs_mtime_stub;
     vfs_mount("/", &ops, 0);
 }
 
@@ -647,7 +677,7 @@ int ramfs_vfs_stat(const char *path, vfs_entry_t *entry)
     int j = 0;
     while (n->name[j] && j < VFS_NAME_LEN - 1) { entry->name[j] = n->name[j]; j++; }
     entry->name[j] = 0;
-    entry->size = n->size;
+    entry->size = (n->mode & S_IFMT) == S_IFLNK && n->size ? n->size - 1u : n->size;      /* (a link's text is kept with its end) */
     entry->is_dir = (n->mode & S_IFDIR) ? 1 : 0;
     entry->inode = n->ino;
     entry->mode = n->socket ? 0xC000u | (n->mode & 07777u) : n->mode;

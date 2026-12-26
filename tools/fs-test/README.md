@@ -18,5 +18,6 @@ command, FNV-1a 64) and reports any difference; use it on images made with
 
 `tfsk_fuzz.c` does the same for tFS (`kernel/fs/tfsk.c`): random operations against a model, and `list` to compare what is on the image afterwards.
 `tfsk_check.py IMG` then looks at the image without any of the driver's code: every block and inode in use has one owner and is marked, nothing else is.
+`tfsk_fuzz IMG fault SEED OPS` does it while one read or write in 150 fails (then `tfsk_check.py IMG --faults`).
 Built with `-DOLD` and the driver from before 0.9.184, it makes volumes of version 1, which the present driver has to change to version 2 with every file as
 it was; `tfsk_check.py IMG --share N` first gives N blocks to two files each, the damage two programs writing at once could do before 0.9.182.

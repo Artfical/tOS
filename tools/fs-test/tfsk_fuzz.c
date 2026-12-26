@@ -34,6 +34,9 @@ void serial_write(const char *s) { (void)s; }
 void klog_write(const char *s) { fputs(s, stderr); }
 void sprintf_u32(char *o, uint32_t v) { sprintf(o, "%u", v); }
 uint32_t task_get_ticks(void) { return 1; }
+uint32_t fs_unix_time(void) { return 1798250000u; }
+uint32_t auth_uid(void) { return 1000; }
+uint32_t auth_gid(void) { return 1000; }
 int vfs_mount(const char *p, vfs_ops_t *o, void *d) { (void)p; ops = o; ctx = d; return 0; }
 
 typedef struct { char path[120]; int dir; uint8_t *data; uint32_t size; } node_t;
@@ -111,10 +114,38 @@ static void run_step(void)
 }
 #endif
 
+#ifndef OLD
+/* a symbolic link: for the driver a file whose data is the target; readlink says it, and the way to it is found from any path through it */
+static void link_step(void)
+{
+    char p[120], t[4000], got[4100], q[200];
+    fresh(p);
+    if (nn >= MAXN) return;
+    uint32_t n = rnd(4) ? 1 + rnd(80) : 1 + rnd(3900);
+    for (uint32_t i = 0; i < n; i++) t[i] = (char)('a' + rnd(26));
+    t[n] = 0;
+    int was = find(p), r = ops->symlink(ctx, t, p);
+    if (was >= 0) { if (r == 0) DIE("a link over %s", p); return; }
+    if (r != 0) return;                                      /* full, or there is no such folder */
+    int i = nn++, rest = -1;
+    memset(&node[i], 0, sizeof(node[i])); strcpy(node[i].path, p);
+    node[i].size = n; node[i].data = malloc(n); memcpy(node[i].data, t, n); total += n;
+    vfs_entry_t e;
+    if (ops->readlink(ctx, p, got, sizeof(got)) != (int)n || memcmp(got, t, n)) DIE("readlink %s", p);
+    if (ops->stat(ctx, p, &e) != 0 || (e.mode & 0170000) != 0120000 || e.is_dir) DIE("stat of the link %s", p);
+    if (ops->link(ctx, p, 0, got, sizeof(got), &rest) != 0) DIE("%s was followed", p);
+    if (ops->link(ctx, p, 1, got, sizeof(got), &rest) != 1 || strcmp(got, t) || rest) DIE("%s was not followed", p);
+    snprintf(q, sizeof(q), "%s/some/thing", p);
+    if (ops->link(ctx, q, 0, got, sizeof(got), &rest) != 1 || strcmp(got, t) || rest != 11) DIE("the way through %s", p);
+    if (ops->mkdir(ctx, q, 0755) == 0) DIE("a folder in the link %s", p);
+}
+#endif
+
 static void step(void)
 {
     char p[120];
 #ifndef OLD
+    if (rnd(14) == 0) { link_step(); return; }
     if (rnd(40) == 0) { run_step(); return; }
 #endif
     uint32_t k = rnd(100);
@@ -201,6 +232,7 @@ static void faulty_step(void)
     uint32_t k = rnd(10);
     uint32_t at;
     if (rnd(25) == 0) tfsk_make_run(ctx, p, 1037 + rnd(500), &at);
+    else if (rnd(8) == 0) { memset(b, 'x', 3000); b[1 + rnd(2900)] = 0; ops->symlink(ctx, (char *)b, p); }
     else if (k < 2) ops->mkdir(ctx, p, 0755);
     else if (k < 4) ops->unlink(ctx, p);
     else if (k < 5) ops->rename(ctx, p, q);

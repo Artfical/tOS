@@ -1,3 +1,4 @@
+#include "filecache.h"
 #include "memory.h"
 #include "scheduler.h"
 #include "serial.h"
@@ -412,6 +413,7 @@ void memory_high_init(void)
 uint64_t alloc_user_page(void)
 {
     uint64_t addr = 0;
+    if (total_pages + hi_total - used_pages - hi_used < 512) filecache_reclaim(2048);
     if (hi_bitmap) {
         uint64_t flags = heap_irq_save();
         if (hi_used < hi_total)
@@ -433,6 +435,7 @@ uint64_t alloc_user_page(void)
 
 uint32_t alloc_physical_page(void)
 {
+    if (total_pages - used_pages < 512) filecache_reclaim(8192);         /* (some of them are above 4 GB: that helps less) */
     uint64_t flags = heap_irq_save();
     int found = 0;
     uint32_t addr = 0;
@@ -586,6 +589,8 @@ static void *heap_alloc(uint32_t size)
     if (size == 0 || size > heap_max_size) return NULL;
     size = (size + 15) & ~15u;
     uint32_t want = size + HEAP_CANARY_SLOT;
+    int again = 0;
+once_more:;
 
     uint64_t flags = heap_irq_save();
     heap_header_t *h = heap_find(want);
@@ -600,6 +605,7 @@ static void *heap_alloc(uint32_t size)
         if (!heap_claim(big) && !heap_claim(small)) {
             static int said;
             heap_irq_restore(flags);
+            if (!again++ && filecache_reclaim(0xFFFFFFFFu)) goto once_more;
             if (said < 8) { said++; serial_write("memory: the heap has no room to grow\n"); }
             return NULL;
         }

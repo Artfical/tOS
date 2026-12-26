@@ -142,7 +142,7 @@ static int pt_write(proc_t *p, uint64_t va, const void *src, uint32_t n)
     while (n) {
         uint64_t page = va & ~0xFFFull;
         if (va >= PAGING_USER_END || !lx_fault_in(p, page, 0)) return -1;
-        paging_cow_break(p->pgdir, page);                     /* a page shared since a fork is the tracee's own before it changes */
+        if (paging_own(p->pgdir, page) != 0) return -1;       /* a page others have too (a fork, a library's code) is the tracee's own before it changes */
         uint64_t phys = paging_virt_to_phys(p->pgdir, va);
         if (!phys) return -1;
         uint32_t chunk = (uint32_t)(PAGE_SIZE - (va & 0xFFF));

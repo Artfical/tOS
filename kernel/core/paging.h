@@ -59,6 +59,7 @@ int  paging_saved_page(uint64_t *dir, uint64_t virt);     /* a PTE_SAVED page is
 uint64_t *paging_fork_dir(uint64_t *src);
 /* a write to a copy-on-write page: it gets a page of its own (or keeps it, if no one else has it
  * now); 1 = done, 0 = not such a page, -1 = out of memory */
+int  paging_own(uint64_t *dir, uint64_t virt);       /* the page becomes this address space's alone (a copy if others have it); 0 = ok */
 int  paging_cow_break(uint64_t *dir, uint64_t virt);
 /* the flags a page may have: write access to a page still shared becomes PTE_COW */
 uint64_t paging_cow_flags(uint64_t phys, uint64_t flags);

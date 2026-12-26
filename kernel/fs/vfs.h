@@ -49,6 +49,10 @@ typedef struct vfs_ops {
      * stores no ownership leaves this NULL and is then not subject to permission checks */
     int   (*setattr)(void *ctx, const char *path, uint32_t mode, uint32_t uid, uint32_t gid);
     int   (*readlink)(void *ctx, const char *path, char *buf, uint32_t size);
+    /* the first symbolic link on the way to path (its last part counts only with follow_last): 1 = target gets what it points to, *rest how many
+     * characters of path come after it. A file system without this follows its links itself */
+    int   (*link)(void *ctx, const char *path, int follow_last, char *target, int cap, int *rest);
+    int   (*set_mtime)(void *ctx, const char *path, uint32_t t);
     int   (*truncate)(void *ctx, int fd, uint32_t size);      /* the file is exactly this long (zeros where it grows); NULL = not supported */
 } vfs_ops_t;
 
@@ -78,6 +82,7 @@ int  vfs_mkdir(const char *path, uint32_t mode);
 int  vfs_unlink(const char *path);
 int  vfs_stat(const char *path, vfs_entry_t *entry);
 int  vfs_lstat(const char *path, vfs_entry_t *entry);   /* like vfs_stat, but a final symbolic link is not followed */
+int  vfs_real(const char *path, char *abs, vfs_entry_t *entry);      /* abs (VFS_NAME_LEN): the path inside its mount, without links; 0 = it is there */
 int  vfs_exists_raw(const char *path);    /* a real file, not a command standing in for a /usr/bin name */
 int  vfs_rename(const char *oldpath, const char *newpath);
 int  vfs_symlink(const char *target, const char *path);
@@ -89,6 +94,7 @@ int  vfs_chmod_supported(const char *path);  /* does the file system under path 
 int  vfs_check_remove(const char *path);     /* 0 = the current user may remove this entry */
 int  vfs_chmod(const char *path, uint32_t mode);
 int  vfs_chown(const char *path, uint32_t uid, uint32_t gid);
+int  vfs_set_mtime(const char *path, uint32_t t);
 /* may the current user do `want` (VFS_ACC_*) to this file/directory? 0 = yes */
 int  vfs_access(const char *path, int want);
 /* makes `path` another name for the tree at `target` (a bind mount) */

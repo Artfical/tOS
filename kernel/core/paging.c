@@ -286,6 +286,24 @@ uint64_t *paging_fork_dir(uint64_t *src)
     return dir;
 }
 
+/* the page at virt is this address space's alone from now on, whatever it may do with it (a debugger's breakpoint goes into code that others run too) */
+int paging_own(uint64_t *dir, uint64_t virt)
+{
+    uint64_t *pte = pte_of(dir, virt, 0);
+    if (!pte || !(*pte & PTE_PRESENT) || (*pte & PTE_SHARED)) return 0;
+    uint64_t phys = *pte & ADDR_MASK;
+    if (!page_is_shared(phys)) return 0;
+    uint64_t copy = alloc_user_page();
+    if (!copy) return -1;
+    memcpy(P2V(copy), P2V(phys), PAGE_SIZE);
+    uint64_t flags = *pte & ~ADDR_MASK;
+    if (flags & PTE_COW) flags = (flags & ~(uint64_t)PTE_COW) | PTE_WRITABLE;
+    *pte = copy | flags;
+    free_physical_page(phys);
+    flush(dir, virt & ~0xFFFull);
+    return 0;
+}
+
 int paging_cow_break(uint64_t *dir, uint64_t virt)
 {
     uint64_t *pte = pte_of(dir, virt, 0);

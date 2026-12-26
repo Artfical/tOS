@@ -1,11 +1,15 @@
-# IDE disks are several times as fast
+# Symbolic links on the startup disk, and libraries are loaded once
+
+## disks | Added
+- Symbolic links on an installed system's disk. Until now a program that made one in your home folder got an error; Wine needs more than 1600 of them. A link may lead to another disk or to memory and back.
+- Files on the startup disk keep the time they were changed.
 
 ## disks | Improved
-- IDE disks (the usual ones in many virtual machines) carry their data into memory themselves (DMA) instead of having the processor move every word. The last step of an installation took 56 seconds instead of 383 in a test. If a disk makes a mistake this way, tOS goes back to the old way for it and writes the data again.
+- Reading from the startup disk is faster: neighbouring blocks are read at once, and what is asked for again and again is kept in memory. Mapping a file of 24 MB took 55 seconds in a test and takes less than one now.
 
 ## disks | Fixed
-- The number of free blocks on the startup disk could be off by one after the computer was switched off.
+- `rm -r` and other programs that remove files while they read a folder passed over some of them in big folders.
+- `..` after a link to a folder leads to the parent of the folder that is really there, as on Linux.
 
 ## apps | Improved
-- 64-bit programs can run 32-bit code, with a thread segment for each thread. This is what the coming version of the `wine` package needs for 32-bit Windows programs.
-- More than 16 threads of 32-bit programs can run at once.
+- The code of programs and libraries is in memory once, however many programs use it. When memory gets short, what no program uses is let go.

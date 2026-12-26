@@ -2026,6 +2026,68 @@ static int linux_fd_stat(int fd, linux_stat64_t *st)
     return 0;
 }
 
+/* What a folder had in it when a program began to read it. The program may remove entries as it goes (rm -r): counting places in the folder as it is
+ * now would pass over the ones that moved up. Kept until it has read to the end; the oldest makes room for a new one, and a program whose list is gone
+ * gets a new list from the same place on. */
+#define DIRLISTS 32
+typedef struct {
+    uint32_t pid, n, at, at_byte, last;          /* at, at_byte: the entry after the one read last */
+    int slot, busy;
+    uint8_t *data;                               /* inode (4 bytes), type, name, 0 */
+} dirlist_t;
+static dirlist_t dirlists[DIRLISTS];
+static uint32_t dirlist_clock;
+
+static uint8_t *dir_read(const char *path, uint32_t *count)
+{
+    vfs_entry_t *e = 0;
+    int n = -1;
+    for (uint32_t max = 256; max <= 65536; max *= 4) {
+        e = (vfs_entry_t *)malloc(max * sizeof(vfs_entry_t));
+        if (!e) return 0;
+        n = vfs_readdir(path, e, (int)max);
+        if (n < (int)max || max == 65536) break;
+        free(e);
+        e = 0;
+    }
+    if (n < 0) { if (e) free(e); return 0; }
+    size_t bytes = 1;
+    for (int i = 0; i < n; i++) { e[i].name[VFS_NAME_LEN - 1] = 0; bytes += 6 + strlen(e[i].name); }
+    uint8_t *d = (uint8_t *)malloc(bytes), *o = d;
+    for (int i = 0; d && i < n; i++) {
+        memcpy(o, &e[i].inode, 4);
+        o[4] = e[i].is_dir ? 4 : (e[i].mode & 0170000u) == 0120000u ? 10 : 8;
+        size_t l = strlen(e[i].name) + 1;
+        memcpy(o + 5, e[i].name, l);
+        o += 5 + l;
+    }
+    free(e);
+    *count = (uint32_t)n;
+    return d;
+}
+
+static dirlist_t *dirlist_get(uint32_t pid, int slot, const char *path, uint32_t offset)
+{
+    dirlist_t *l = 0, *oldest = 0;
+    task_preempt_disable();
+    for (int i = 0; i < DIRLISTS; i++) {
+        dirlist_t *q = &dirlists[i];
+        if (q->busy) continue;
+        if (q->data && q->pid == pid && q->slot == slot) l = q;
+        if (!oldest || !q->data || (oldest->data && q->last < oldest->last)) oldest = q;
+    }
+    int have = l && offset;                      /* from the beginning: the folder as it is now */
+    if (!l) l = oldest;
+    if (l) { l->busy = 1; l->last = ++dirlist_clock; }
+    task_preempt_enable();
+    if (!l || have) return l;
+    if (l->data) free(l->data);
+    l->pid = pid; l->slot = slot; l->at = l->at_byte = 0;
+    l->data = dir_read(path, &l->n);
+    if (!l->data) { l->busy = 0; return 0; }
+    return l;
+}
+
 static uint32_t linux_getdents64(uint32_t fd, uint64_t user_buf, uint32_t count)
 {
     proc_t *p = proc_current();
@@ -2036,42 +2098,40 @@ static uint32_t linux_getdents64(uint32_t fd, uint64_t user_buf, uint32_t count)
     if (!user_wr_ok(user_buf, count)) return (uint32_t)-EFAULT;
 
     uint32_t offset = p->fd_dir_offset[slot];
-    uint32_t max_entries = offset + 128;
-    if (max_entries < offset || max_entries > 2048) max_entries = 2048;
-    if (max_entries <= offset) return 0;
-    vfs_entry_t *entries = (vfs_entry_t *)malloc(max_entries * sizeof(vfs_entry_t));
-    if (!entries) return (uint32_t)-ENOMEM;
-    int n = vfs_readdir(p->fdpath[slot], entries, (int)max_entries);
-    if (n < 0) { free(entries); return (uint32_t)-EIO; }
-    if (offset >= (uint32_t)n) { free(entries); return 0; }
-
-    uint32_t written = 0, next = offset;
-    for (uint32_t i = offset; i < (uint32_t)n; i++) {
-        uint32_t namelen = 0;
-        while (namelen < VFS_NAME_LEN && entries[i].name[namelen]) namelen++;
+    dirlist_t *l = dirlist_get(p->pid, slot, p->fdpath[slot], offset);
+    if (!l) return (uint32_t)-EIO;
+    if (l->at > offset) l->at = l->at_byte = 0;
+    while (l->at < offset && l->at < l->n) { l->at_byte += 6 + (uint32_t)strlen((const char *)l->data + l->at_byte + 5); l->at++; }
+    if (offset >= l->n) {                        /* the end */
+        free(l->data);
+        l->data = 0;
+        l->busy = 0;
+        return 0;
+    }
+    uint32_t written = 0;
+    while (l->at < l->n) {
+        const uint8_t *e = l->data + l->at_byte;
+        uint32_t namelen = (uint32_t)strlen((const char *)e + 5), ino32;
         uint32_t reclen = (19u + namelen + 1u + 7u) & ~7u;
         if (reclen > count - written) break;
-
         uint8_t *record = (uint8_t *)(uintptr_t)(user_buf + written);
-        uint64_t ino = entries[i].inode;
-        int64_t d_off = (int64_t)i + 1;
+        memcpy(&ino32, e, 4);
+        uint64_t ino = ino32;
+        int64_t d_off = (int64_t)l->at + 1;
         uint16_t d_reclen = (uint16_t)reclen;
-        uint8_t d_type = entries[i].is_dir ? 4 :
-                         ((entries[i].mode & 0170000u) == 0120000u ? 10 : 8);
         memset(record, 0, reclen);
         memcpy(record, &ino, sizeof(ino));
         memcpy(record + 8, &d_off, sizeof(d_off));
         memcpy(record + 16, &d_reclen, sizeof(d_reclen));
-        record[18] = d_type;
-        memcpy(record + 19, entries[i].name, namelen);
-        record[19 + namelen] = 0;
+        record[18] = e[4];
+        memcpy(record + 19, e + 5, namelen);
         written += reclen;
-        next = i + 1;
+        l->at_byte += 6 + namelen;
+        l->at++;
     }
-    free(entries);
-    if (!written) return (uint32_t)-EINVAL;
-    p->fd_dir_offset[slot] = next;
-    return written;
+    p->fd_dir_offset[slot] = l->at;
+    l->busy = 0;
+    return written ? written : (uint32_t)-EINVAL;
 }
 
 int syscall_fd_inherit(proc_t *src, int ss, proc_t *dst, int ds)
@@ -3421,7 +3481,7 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
                 proc_t *up = proc_current();
                 int fdn = (int)a;
                 if (set && up && fdn >= 3 && fdn - 3 < PROC_MAX_FDS && up->fd[fdn - 3] != -1 && up->fdpath[fdn - 3][0])
-                    ramfs_set_mtime(vfs_abspath(up->fdpath[fdn - 3]), mt);
+                    vfs_set_mtime(vfs_abspath(up->fdpath[fdn - 3]), mt);
                 return 0;
             }
             if (!user_cstr_ok(path)) return (uint32_t)-EFAULT;
@@ -3429,7 +3489,7 @@ static uint64_t linux_syscall_handler_inner(uint32_t number, uint64_t a, uint64_
             if ((nofollow ? vfs_lstat((const char *)(uintptr_t)path, &entry) : vfs_stat((const char *)(uintptr_t)path, &entry)) != 0)
                 return vfs_denied() ? (uint32_t)-EACCES : (uint32_t)-ENOENT;
             if (nofollow && (entry.mode & 0170000u) == 0120000u) return 0;      /* a link keeps no time here */
-            if (set) ramfs_set_mtime(vfs_abspath((const char *)(uintptr_t)path), mt);
+            if (set) vfs_set_mtime(vfs_abspath((const char *)(uintptr_t)path), mt);
             return 0;
         }
 

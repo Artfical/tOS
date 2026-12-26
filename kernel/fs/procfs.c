@@ -1,3 +1,4 @@
+#include "filecache.h"
 #include "procfs.h"
 #include "proc.h"
 #include "scheduler.h"
@@ -94,9 +95,10 @@ static int gen_meminfo(char *b, int cap)
 {
     uint64_t total = (uint64_t)get_total_pages() * 4, used = (uint64_t)get_used_pages() * 4;
     uint64_t freek = total > used ? total - used : 0;
+    uint64_t cache = (uint64_t)filecache_unused() * 4;
     int n = 0;
     struct { const char *k; uint64_t v; } rows[] = {
-        {"MemTotal", total}, {"MemFree", freek}, {"MemAvailable", freek}, {"Buffers", 0}, {"Cached", 0}, {"SwapCached", 0},
+        {"MemTotal", total}, {"MemFree", freek}, {"MemAvailable", freek + cache}, {"Buffers", 0}, {"Cached", cache}, {"SwapCached", 0},
         {"Active", used}, {"Inactive", 0}, {"SwapTotal", 0}, {"SwapFree", 0}, {"Dirty", 0}, {"Writeback", 0}, {"AnonPages", used},
         {"Mapped", 0}, {"Shmem", 0}, {"Slab", 0}, {"CommitLimit", total}, {"Committed_AS", used},
     };

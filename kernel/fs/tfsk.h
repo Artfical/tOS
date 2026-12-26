@@ -16,6 +16,11 @@
 #define TFSK_VERSION        2          /* 2: every block in use is known to belong to one file (tfsk_check), so a deleted file's can be given back */
 #define TFSK_ROOT_INODE     2
 #define TFSK_MAX_NAME       255
+#define TFSK_MAX_FDS        512
+#define TFSK_CACHE_BLOCKS   1024       /* 4 MB */
+#define TFSK_CACHE_WAYS     4          /* places a block may be in: with one, two blocks that are asked for in turn put each other out every time */
+#define TFSK_RUN_BLOCKS     32         /* read at once, at most */
+#define TFSK_AHEAD_BLOCKS   16         /* read together with a block that is asked for alone */
 #define TFSK_MAX_VOLUME     64
 #define TFSK_UUID_LEN       16
 #define TFSK_SB_BLK         1
@@ -27,7 +32,7 @@
 #define TFSK_FT_UNKNOWN  0
 #define TFSK_FT_FILE     1
 #define TFSK_FT_DIR      2
-#define TFSK_FT_SYMLINK  3
+#define TFSK_FT_SYMLINK  4      /* (not 3, which was never written: folders are told by the bit of TFSK_FT_DIR). Its data is the target */
 
 /* inode.flags: the low 12 bits of inode.mode are real permission bits (older volumes hold placeholder bits) */
 #define TFSK_INODE_PERM 0x8000
@@ -100,7 +105,7 @@ typedef struct {
     ata_device_t *dev;
     int dirty;
     int mounted;
-    tfsk_file_t fds[VFS_MAX_FDS];
+    tfsk_file_t fds[TFSK_MAX_FDS];
     /* the block allocator: where the next search starts, and the bitmap block it last read */
     uint32_t alloc_hint;
     int bmp_valid;
@@ -108,6 +113,16 @@ typedef struct {
     uint8_t bmp_cache[TFSK_BLOCK_SIZE];
     int alloc_nozero;           /* the caller overwrites the whole block: no need to clear it */
     int sb_pending;             /* allocations since the superblock was last written */
+    /* Blocks read before (all writes go to the disk and here): a folder's entries, the inode table and the tables of big files are asked for over and
+     * over. 0 = no memory for it: everything is read from the disk then. */
+    uint8_t *cache;             /* TFSK_CACHE_BLOCKS blocks, then run, then dir_buf */
+    uint32_t cache_tag[TFSK_CACHE_BLOCKS];      /* which block is there (block 0 is never asked for: nothing) */
+    uint32_t cache_used[TFSK_CACHE_BLOCKS], cache_clock;     /* when it was asked for last */
+    uint8_t *run;               /* TFSK_RUN_BLOCKS blocks on their way */
+    int run_busy;
+    uint32_t cache_gen;         /* counts what changes in the cache */
+    uint8_t *dir_buf;           /* TFSK_DIR_CHUNK entries of a folder */
+    uint16_t hint[1024];        /* where in its folder a name was found last, + 1 (only a hint: the entry there is looked at) */
 } tfsk_t;
 
 int  tfsk_mount(tfsk_t *fs, ata_device_t *dev);
@@ -129,6 +144,9 @@ int tfsk_vfs_readdir(tfsk_t *fs, const char *path, vfs_entry_t *entries, int max
 int tfsk_vfs_mkdir(tfsk_t *fs, const char *path, uint32_t mode);
 int tfsk_vfs_unlink(tfsk_t *fs, const char *path);
 int tfsk_vfs_stat(tfsk_t *fs, const char *path, vfs_entry_t *entry);
+int tfsk_vfs_symlink(tfsk_t *fs, const char *target, const char *path);
+int tfsk_vfs_readlink(tfsk_t *fs, const char *path, char *buf, uint32_t size);
+int tfsk_vfs_link(tfsk_t *fs, const char *path, int follow_last, char *target, int cap, int *rest);     /* vfs_ops_t.link */
 int tfsk_walk(tfsk_t *fs, const char *path, uint32_t *ino);
 int tfsk_mkdir(tfsk_t *fs, uint32_t parent_ino, const char *name);
 

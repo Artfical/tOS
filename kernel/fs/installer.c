@@ -165,7 +165,7 @@ int installer_run(void)
     terminal_setpos(0, y++);
     terminal_writestring("Disk formatted successfully.");
 
-    tfsk_t fs;
+    static tfsk_t fs;                                    /* (too large for the stack) */
     if (tfsk_mount(&fs, disk) < 0) {
         terminal_setpos(0, y++);
         terminal_writestring("ERROR: Failed to mount formatted disk!");
