@@ -186,7 +186,7 @@ static inline uint32_t uhci_link_td(void *td)
 #define UHCI_PID_OUT   0xE1
 
 #define UHCI_TD_ACTIVE      0x00800000
-#define UHCI_TD_ERROR_MASK  0x007E0000
+#define UHCI_TD_ERROR_MASK  0x00760000       /* (not the NAK bit, 0x80000: "nothing yet" may still be set when the report has come) */
 #define UHCI_TD_CERR3       0x18000000
 #define UHCI_TD_INIT_STATUS (UHCI_TD_ACTIVE | UHCI_TD_CERR3)
 

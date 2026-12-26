@@ -301,7 +301,7 @@ static void keyboard_callback(registers_t *regs)
     if (flags & 0x200) asm volatile("sti");
 }
 
-static void keyboard_poll(void)
+void keyboard_poll(void)
 {
     uint32_t flags;
     flags = irq_save();

@@ -4141,7 +4141,7 @@ static int set_resolution(int w, int h)
     return 0;
 }
 
-/* the pointer of a display that has one (VMware SVGA II, VirtualBox VMSVGA): made from the same picture as the drawn one */
+/* the pointer of a display that has one (virtio-gpu): made from the same picture as the drawn one */
 static void hw_cursor_setup(void)
 {
     hw_cursor = 0;

@@ -37,16 +37,7 @@ static uint16_t vmware_value_port;
 #define SVGA_FIFO_MAX           1
 #define SVGA_FIFO_NEXT_CMD      2
 #define SVGA_FIFO_STOP          3
-#define SVGA_REG_CURSOR_ID      24
-#define SVGA_REG_CURSOR_X       25
-#define SVGA_REG_CURSOR_Y       26
-#define SVGA_REG_CURSOR_ON      27
-#define SVGA_CAP_CURSOR         0x00000020u
-#define SVGA_CAP_CURSOR_BYPASS  0x00000040u
-#define SVGA_CAP_CURSOR_BYPASS_2 0x00000080u
-#define SVGA_CAP_ALPHA_CURSOR   0x00000200u
 #define SVGA_CMD_UPDATE         1
-#define SVGA_CMD_DEFINE_ALPHA_CURSOR 22
 
 static uint32_t svga_read_reg(bochs_device_t *dev, uint32_t index);
 
@@ -455,53 +446,18 @@ int bochs_set_mode(bochs_device_t *dev, int width, int height, int bpp)
     return 0;
 }
 
-/* The pointer as a command to the device: SVGA_CMD_DEFINE_ALPHA_CURSOR and its pixels go into the FIFO (a ring of words: a command may wrap),
- * and moving it afterwards is three register writes (the bypass registers), nothing in the framebuffer. */
+/* The host moves the pointer of a virtio-gpu display. On VMware SVGA II (and VirtualBox VMSVGA) the desktop draws it: since build 656 it was the
+ * device's own there, nothing QEMU has could test that, and on a real VMware the picture stayed where it was. */
 int bochs_cursor_define(bochs_device_t *dev, const uint32_t *argb, int w, int h, int hotx, int hoty)
 {
-    if (dev && dev->is_virtio) {
-        if (virtio_gpu_cursor_define(argb, w, h, hotx, hoty) != 0) return -1;
-        dev->hw_cursor = 1; dev->cursor_shown = 1;
-        return 0;
-    }
-    if (!dev || !dev->is_vmware || !dev->fifo || w <= 0 || h <= 0) return -1;
-    if (!(dev->caps & SVGA_CAP_ALPHA_CURSOR) || !(dev->caps & (SVGA_CAP_CURSOR_BYPASS | SVGA_CAP_CURSOR_BYPASS_2))) return -1;
-    volatile uint32_t *fifo = (volatile uint32_t *)P2V(dev->fifo);
-    uint32_t min = fifo[0], max = fifo[1];
-    uint32_t words = 6u + (uint32_t)w * (uint32_t)h, bytes = words * 4u;
-    if (bytes + 8u >= max - min) return -1;                              /* the whole ring is smaller than the picture */
-    for (uint32_t spin = 0;; spin++) {                                   /* wait until the ring has room for all of it */
-        uint32_t next = fifo[2], stop = fifo[3];
-        uint32_t free_bytes = next >= stop ? (max - next) + (stop - min) : (stop - next);
-        if (free_bytes > bytes + 4u) break;
-        svga_write_reg(dev, SVGA_REG_SYNC, 1);
-        if (spin > 200000u) return -1;
-        __asm__ volatile("pause");
-    }
-    uint32_t pos = fifo[2];
-    uint32_t hdr[6] = { SVGA_CMD_DEFINE_ALPHA_CURSOR, 0u, (uint32_t)hotx, (uint32_t)hoty, (uint32_t)w, (uint32_t)h };
-    for (uint32_t i = 0; i < words; i++) {
-        fifo[pos / 4u] = i < 6u ? hdr[i] : argb[i - 6u];
-        pos += 4u;
-        if (pos >= max) pos = min;
-    }
-    __asm__ volatile("sfence" ::: "memory");
-    fifo[2] = pos;
-    svga_write_reg(dev, SVGA_REG_SYNC, 1);
-    for (uint32_t spin = 0; spin < 200000u && svga_read_reg(dev, SVGA_REG_BUSY); spin++) __asm__ volatile("pause");
-    svga_write_reg(dev, SVGA_REG_CURSOR_ID, 0u);
+    if (!dev || !dev->is_virtio || virtio_gpu_cursor_define(argb, w, h, hotx, hoty) != 0) return -1;
     dev->hw_cursor = 1;
-    dev->cursor_shown = 0;
     return 0;
 }
 
 void bochs_cursor_move(bochs_device_t *dev, int x, int y)
 {
-    if (dev && dev->is_virtio) { if (dev->hw_cursor) virtio_gpu_cursor_move(x, y); return; }
-    if (!dev || !dev->hw_cursor) return;
-    svga_write_reg(dev, SVGA_REG_CURSOR_X, (uint32_t)x);
-    svga_write_reg(dev, SVGA_REG_CURSOR_Y, (uint32_t)y);
-    if (!dev->cursor_shown) { svga_write_reg(dev, SVGA_REG_CURSOR_ON, 1u); dev->cursor_shown = 1; }
+    if (dev && dev->is_virtio && dev->hw_cursor) virtio_gpu_cursor_move(x, y);
 }
 
 void bochs_update_rect(bochs_device_t *dev, int x, int y, int width, int height)

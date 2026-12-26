@@ -10,7 +10,7 @@ The desktop is drawn by the processor (there is no 3D acceleration), up to 60 fr
 |---|---|
 | QEMU `-vga std`, VirtualBox VBoxVGA | A Bochs VBE framebuffer; tOS draws the pointer itself |
 | QEMU `-vga virtio` (virtio-gpu) | A 2D display of its own: the desktop draws into memory and sends the changed rectangles to the host without waiting for it (a frame is sent while the next one is drawn), and the host moves the pointer. It works also when the firmware puts the display's registers above 4 GB, as QEMU's does |
-| VMware SVGA II, VirtualBox VMSVGA | A framebuffer with FIFO updates; the pointer is the display's own when the device has one. This is new and not yet tried on a real VMware or VirtualBox: if the pointer misbehaves there, tell us (the log shows `svga:` lines) |
+| VMware SVGA II, VirtualBox VMSVGA | A framebuffer with FIFO updates; tOS draws the pointer itself (up to 0.9.188 it was the display's own, and could stay in its place on VMware) |
 
 While the desktop draws, the log (`dmesg`) gets a `gfx:` line every two seconds with what a frame costs. Screen sizes are in Settings, Displays.
 

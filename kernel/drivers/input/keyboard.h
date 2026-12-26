@@ -7,6 +7,7 @@
 #define KBD_LAYOUT_TRQ 1
 
 void keyboard_init(void);
+void keyboard_poll(void);              /* takes a byte the controller holds, without its interrupt */
 char keyboard_getchar(void);
 char keyboard_getchar_ring3(void);
 void keyboard_readline(char *buf, int max);

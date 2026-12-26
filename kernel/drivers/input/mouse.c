@@ -9,6 +9,7 @@
 #include "elantech.h"
 #include "trackpoint.h"
 #include "debugmon.h"
+#include "keyboard.h"
 
 #define MOUSE_IRQ 12
 #define MOUSE_PORT 0x60
@@ -164,15 +165,9 @@ static void syn_abs_packet(void)
     if (st.right && !mouse_rclick_pending) { mouse_rclick_pending = 1; rclick_x = mouse_x; rclick_y = mouse_y; }
 }
 
-static void mouse_callback(registers_t *regs)
+/* one byte from the mouse */
+static void mouse_byte(uint8_t data)
 {
-    (void)regs;
-    uint8_t status = inb(STATUS_PORT);
-    if (!(status & 1)) return;
-    if (!(status & 0x20)) return;
-
-    uint8_t data = inb(MOUSE_PORT);
-
     if (syn_abs) {                                     /* a Synaptics absolute packet: six bytes, sync bits at 0 and 3 */
         if (!synaptics_abs_byte_ok(syn_phase, data)) {
             syn_phase = 0;
@@ -208,6 +203,28 @@ static void mouse_callback(registers_t *regs)
             mouse_process_packet();
             break;
     }
+}
+
+static void mouse_callback(registers_t *regs)
+{
+    (void)regs;
+    uint8_t status = inb(STATUS_PORT);
+    if ((status & 0x21) == 0x21) mouse_byte(inb(MOUSE_PORT));
+}
+
+/* What the controller still holds: its interrupt comes when a byte arrives, and if one of them is lost no other byte (of the keyboard neither)
+ * gets through until this one is read. */
+static void ps2_poll(void)
+{
+    static int stuck;
+    uint64_t f = irq_save();
+    for (int i = 0; i < 64; i++) {
+        uint8_t status = inb(STATUS_PORT);
+        if ((status & 0x21) != 0x21) { stuck = (status & 1) ? stuck + 1 : 0; break; }
+        mouse_byte(inb(MOUSE_PORT));
+    }
+    if (stuck > 3) { stuck = 0; keyboard_poll(); }       /* (a key's byte: normally its interrupt takes it at once) */
+    irq_restore(f);
 }
 
 static void mouse_enable_irq12(void)
@@ -302,6 +319,7 @@ void mouse_poll(void)
 {
     int dx, dy;
     uint8_t btns;
+    if (mouse_initialized) ps2_poll();
     if (usb_mouse_read(&dx, &dy, &btns)) {
         mouse_apply_delta(dx, dy);          /* USB reports y growing downwards, like the screen */
 
